@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>School Shoes — FB Content Pipeline</title>
+  <!-- ?v= is bumped on every deploy. Without it the browser can keep a cached
+       app.js and run it against newer HTML, so new buttons silently do nothing. -->
+  <link rel="stylesheet" href="/style.css?v=11" />
+</head>
+<body>
+  <div id="login-screen" class="screen">
+    <form id="login-form" class="login-box">
+      <h1>School Shoes Pipeline</h1>
+      <p class="muted">Enter the dashboard password to continue.</p>
+      <input type="password" id="login-password" placeholder="Password" autocomplete="current-password" required />
+      <button type="submit">Log in</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </div>
+
+  <div id="app-screen" class="screen hidden">
+    <header>
+      <h1>School Shoes</h1>
+      <nav class="main-nav">
+        <button class="nav-btn active" data-view="dashboard">Dashboard</button>
+        <button class="nav-btn" data-view="posts">Posts <span id="posts-count" class="count-pill hidden">0</span></button>
+        <button class="nav-btn" data-view="photos">Photos</button>
+        <button class="nav-btn" data-view="groups">Groups <span id="groups-count" class="count-pill hidden">0</span></button>
+        <button class="nav-btn" data-view="aihub">AI Hub</button>
+        <button class="nav-btn" data-view="activity">Activity</button>
+      </nav>
+      <div class="header-actions">
+        <span id="fb-status" class="badge">Checking Facebook…</span>
+        <button id="settings-btn" class="secondary">⚙</button>
+        <button id="logout-btn" class="secondary">Log out</button>
+      </div>
+    </header>
+
+    <div id="paused-banner" class="banner hidden">⏸ Automated publishing is paused. Manual "Post now" still works.</div>
+
+    <!-- ---------- Dashboard ---------- -->
+    <div id="dashboard-view" class="view">
+      <div id="setup-card" class="setup-card hidden">
+        <h2>Finish setting up</h2>
+        <ol id="setup-steps" class="setup-steps"></ol>
+      </div>
+
+      <div class="tiles">
+        <button class="tile" data-goto="posts" data-status="pending_review">
+          <span class="tile-n" id="t-pending">–</span>
+          <span class="tile-label">Awaiting your review</span>
+        </button>
+        <button class="tile" data-goto="posts" data-status="approved">
+          <span class="tile-n" id="t-approved">–</span>
+          <span class="tile-label">Approved, waiting to publish</span>
+        </button>
+        <button class="tile" data-goto="groups">
+          <span class="tile-n" id="t-groups">–</span>
+          <span class="tile-label">Group posts to paste</span>
+        </button>
+        <button class="tile tile-warn" data-goto="posts" data-status="failed">
+          <span class="tile-n" id="t-failed">–</span>
+          <span class="tile-label">Failed</span>
+        </button>
+        <button class="tile tile-review" data-goto="photos">
+          <span class="tile-n" id="t-prompts">–</span>
+          <span class="tile-label">Image prompts to review</span>
+        </button>
+      </div>
+
+      <div class="strip-row">
+        <div class="strip">
+          <div class="strip-label">Photo folder in rotation</div>
+          <div class="strip-main" id="d-folder">–</div>
+          <div class="strip-sub muted" id="d-folder-sub"></div>
+        </div>
+        <div class="strip">
+          <div class="strip-label">Campaign</div>
+          <div class="strip-main" id="d-campaign">–</div>
+          <div class="strip-sub muted" id="d-campaign-sub"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ---------- Posts ---------- -->
+    <div id="posts-view" class="view hidden">
+      <div class="panel-head">
+        <div id="post-filters" class="filters">
+          <button class="filter-btn active" data-status="">All</button>
+          <button class="filter-btn" data-status="pending_review">Pending review</button>
+          <button class="filter-btn" data-status="approved">Approved</button>
+          <button class="filter-btn" data-status="posted">Posted</button>
+          <button class="filter-btn" data-status="failed">Failed</button>
+        </div>
+        <div class="head-actions">
+          <button id="generate-btn">✨ Generate</button>
+          <button id="new-post-btn" class="secondary">+ New Post</button>
+        </div>
+      </div>
+      <div id="posts-list" class="posts-list"></div>
+    </div>
+
+    <!-- ---------- Activity ---------- -->
+    <div id="activity-view" class="view hidden">
+      <h2>Activity</h2>
+      <table id="activity-table" class="activity-table">
+        <thead><tr><th>Time</th><th>Type</th><th>Post</th><th>Status</th><th>Message</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <!-- ---------- Photos: folder list, then one folder's photos ---------- -->
+    <div id="photos-view" class="view hidden">
+      <div id="folder-list-pane">
+        <div class="panel-head">
+          <h2>Photo folders</h2>
+          <button id="new-folder-btn" class="secondary">+ New folder</button>
+        </div>
+        <p class="muted">
+          Tick a folder to put it in rotation. One folder supplies every post for
+          <b id="rot-days">14</b> days, then the next ticked folder takes over.
+          Keep 6+ photos in each so posts don't repeat the same pair.
+        </p>
+        <div id="folder-grid" class="folder-grid"></div>
+      </div>
+
+      <div id="folder-detail-pane" class="hidden">
+        <div class="panel-head">
+          <div>
+            <button id="folder-back" class="secondary">← Folders</button>
+            <h2 id="folder-title" class="inline-title">Folder</h2>
+          </div>
+          <button id="new-photo-btn" class="secondary">+ Add photos</button>
+        </div>
+        <p class="muted" id="folder-desc"></p>
+        <div id="photo-grid" class="photo-grid"></div>
+      </div>
+    </div>
+
+    <!-- ---------- AI Hub ---------- -->
+    <div id="aihub-view" class="view hidden">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="copy">Copy &amp; campaigns</button>
+        <button class="tab-btn" data-tab="posters">Posters</button>
+      </div>
+
+      <div id="tab-copy" class="tab-pane">
+        <h2>Brand voice</h2>
+        <p class="muted">The instruction the writer works from. Examples teach it more than adjectives do.</p>
+        <textarea id="h-brand-voice" rows="12" placeholder="Describe the voice, the structure, and paste one or two full example posts."></textarea>
+        <div class="row-actions">
+          <label class="inline-field">Posts per day
+            <input type="text" id="h-post-times" placeholder="08:00,19:00" />
+          </label>
+          <button id="save-voice-btn">Save</button>
+        </div>
+        <p class="muted small">Each time listed is one post that day. <code>08:00,19:00</code> means twice daily.</p>
+
+        <div class="panel-head registry-heading">
+          <h2>Campaigns</h2>
+          <button id="new-campaign-btn" class="secondary">+ New campaign</button>
+        </div>
+        <p class="muted">While a campaign runs, every generated post leans into its occasion. Outside those dates, your default voice.</p>
+        <table id="campaigns-table" class="activity-table">
+          <thead><tr><th>Name</th><th>Dates</th><th>Posts/day</th><th>Occasion</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div id="tab-posters" class="tab-pane hidden">
+        <div class="panel-head">
+          <h2>Generated posters</h2>
+          <button id="gen-poster-btn" class="secondary">Generate one now</button>
+        </div>
+        <p class="muted">
+          Atmosphere images only — never shoes or products, so nothing fake reaches a customer.
+          One is made per folder and reused for <b id="reuse-days">3</b> days.
+        </p>
+        <div id="poster-grid" class="photo-grid"></div>
+      </div>
+    </div>
+
+    <div id="groups-view" class="view hidden">
+      <div class="panel-head">
+        <h2>Group posting queue</h2>
+        <button id="bulk-group-btn" class="secondary">Import many</button>
+        <button id="new-group-btn" class="secondary">+ Add group</button>
+      </div>
+      <p class="muted">
+        Facebook removed the Groups API in 2024, so posting into groups has to be done by hand.
+        Copy the text, open the group, paste, post — then mark it done so the cooldown starts.
+      </p>
+
+      <div id="group-queue" class="group-queue"></div>
+
+      <h2 class="registry-heading">Groups</h2>
+      <table id="groups-table" class="activity-table">
+        <thead><tr><th>Name</th><th>Members</th><th>Cooldown</th><th>Last posted</th><th>Times</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Folder modal -->
+  <div id="folder-modal" class="modal hidden">
+    <div class="modal-content">
+      <h2 id="folder-modal-title">New folder</h2>
+      <form id="folder-form">
+        <input type="hidden" id="folder-id" />
+        <label>Folder name *<input type="text" id="fo-name" required maxlength="120" placeholder="e.g. 白色小学校鞋" /></label>
+        <label>What's in it?
+          <textarea id="fo-desc" rows="2" placeholder="Describe this batch — it steers both the copy and the generated poster."></textarea>
+        </label>
+        <label>Brand voice for this folder
+          <textarea id="fo-voice" rows="8" placeholder="How should posts about these shoes sound? Leave blank to use the default voice from AI Hub."></textarea>
+        </label>
+        <p class="muted small">Each folder can sound like itself — a preloved batch needn't read like a premium one. Blank falls back to the default.</p>
+        <label class="checkbox-row"><input type="checkbox" id="fo-enrolled" /> Put this folder in the rotation</label>
+        <div class="modal-actions">
+          <button type="button" id="folder-cancel" class="secondary">Cancel</button>
+          <button type="submit">Save folder</button>
+        </div>
+        <p id="folder-error" class="error"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Image prompt review modal — nothing is generated without passing through here -->
+  <div id="prompt-modal" class="modal hidden">
+    <div class="modal-content modal-wide">
+      <h2 id="prompt-modal-title">Image prompt</h2>
+      <p class="muted" id="prompt-engine"></p>
+
+      <label>This text is sent to the image model exactly as written
+        <textarea id="pr-text" rows="9" placeholder="Describe the scene: subject, materials, light, weather, camera angle, colour."></textarea>
+      </label>
+      <p class="muted small">
+        Nothing is added, removed, or rewritten on the way out — what's in this box is the whole prompt.
+        Your two real product photos carry the product, so this image is context and mood only.
+      </p>
+
+      <div id="prompt-current" class="prompt-current hidden">
+        <img id="pr-current-img" alt="" />
+        <div>
+          <div class="strip-label">Current image</div>
+          <div class="muted small" id="pr-current-meta"></div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" id="prompt-cancel" class="secondary">Close</button>
+        <button type="button" id="pr-redraft" class="secondary">Redraft from brand voice</button>
+        <button type="button" id="pr-save" class="secondary">Save only</button>
+        <button type="button" id="pr-generate">Generate image</button>
+      </div>
+      <p id="prompt-error" class="error"></p>
+    </div>
+  </div>
+
+  <!-- Campaign modal -->
+  <div id="campaign-modal" class="modal hidden">
+    <div class="modal-content">
+      <h2 id="campaign-modal-title">New campaign</h2>
+      <form id="campaign-form">
+        <input type="hidden" id="campaign-id" />
+        <label>Name *<input type="text" id="ca-name" required maxlength="120" placeholder="开学季" /></label>
+        <label>Occasion — what should the copy lean into?
+          <textarea id="ca-occasion" rows="3" placeholder="开学前最后一周，家长在赶着买鞋"></textarea>
+        </label>
+        <div class="field-row">
+          <label>Starts<input type="date" id="ca-start" required /></label>
+          <label>Ends<input type="date" id="ca-end" required /></label>
+        </div>
+        <label>Posts per day during the campaign
+          <input type="text" id="ca-times" placeholder="08:00,19:00 — leave blank to use the default" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="campaign-cancel" class="secondary">Cancel</button>
+          <button type="submit">Save campaign</button>
+        </div>
+        <p id="campaign-error" class="error"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add product photo modal -->
+  <div id="photo-modal" class="modal hidden">
+    <div class="modal-content">
+      <h2>Add product photos</h2>
+      <form id="photo-form">
+        <label>Photos * — pick as many as you like<input type="file" id="p-file" accept="image/*" multiple required /></label>
+        <div id="photo-preview"></div>
+        <label id="p-caption-row">What does it show?<input type="text" id="p-caption" placeholder="e.g. 白色小学校鞋，侧面，露出鞋底纹路" /></label>
+        <label>Tags — applied to all<input type="text" id="p-tags" placeholder="white,primary,sole" /></label>
+        <p class="muted" id="p-bulk-hint" style="display:none">Uploading several at once, so captions are left blank — add them under each photo in the grid afterwards. Captions matter: they're what the writer describes.</p>
+        <div class="modal-actions">
+          <button type="button" id="photo-cancel" class="secondary">Cancel</button>
+          <button type="submit" id="photo-submit">Upload</button>
+        </div>
+        <p id="photo-error" class="error"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Bulk group import -->
+  <div id="bulk-group-modal" class="modal hidden">
+    <div class="modal-content modal-wide">
+      <h2>Import groups</h2>
+      <p class="muted">
+        Open <b>facebook.com/groups</b> in another tab, select the whole page (Ctrl+A), copy, and paste it below.
+        Any Facebook group links in the text get picked up — the surrounding clutter is ignored.
+        Pasting a plain list of links works too.
+      </p>
+      <textarea id="bulk-text" rows="10" placeholder="Paste here — messy is fine."></textarea>
+      <div class="row-actions">
+        <label class="inline-field">Cooldown for all (days)
+          <input type="number" id="bulk-cooldown" min="0" value="7" />
+        </label>
+        <button type="button" id="bulk-preview-btn" class="secondary">Find groups</button>
+      </div>
+      <div id="bulk-preview" class="bulk-preview hidden"></div>
+      <div class="modal-actions">
+        <button type="button" id="bulk-cancel" class="secondary">Cancel</button>
+        <button type="button" id="bulk-import-btn" disabled>Import</button>
+      </div>
+      <p id="bulk-error" class="error"></p>
+    </div>
+  </div>
+
+  <!-- Add / edit group modal -->
+  <div id="group-modal" class="modal hidden">
+    <div class="modal-content">
+      <h2 id="group-modal-title">Add group</h2>
+      <form id="group-form">
+        <input type="hidden" id="group-id" />
+        <label>Group name *<input type="text" id="g-name" required maxlength="200" /></label>
+        <label>Group URL *<input type="url" id="g-url" required placeholder="https://facebook.com/groups/..." /></label>
+        <label>Member count<input type="number" id="g-members" min="0" placeholder="optional — used to sort the queue" /></label>
+        <label>Posting rules / notes<textarea id="g-notes" rows="3" placeholder="e.g. no links, no prices, must tag #preloved"></textarea></label>
+        <label>Cooldown (days)<input type="number" id="g-cooldown" min="0" value="7" /></label>
+        <div class="modal-actions">
+          <button type="button" id="group-cancel" class="secondary">Cancel</button>
+          <button type="submit">Save group</button>
+        </div>
+        <p id="group-error" class="error"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- New / Edit post modal -->
+  <div id="post-modal" class="modal hidden">
+    <div class="modal-content">
+      <h2 id="modal-title">New Post</h2>
+      <form id="post-form">
+        <input type="hidden" id="post-id" />
+        <label>Headline *<input type="text" id="f-headline" required maxlength="200" /></label>
+        <label>Subtext<textarea id="f-subtext" rows="2" maxlength="500"></textarea></label>
+        <label>Caption (Facebook post text)<textarea id="f-caption" rows="4" maxlength="2000"></textarea></label>
+        <label>Hashtags<input type="text" id="f-hashtags" placeholder="#backtoschool #batamalaysia" /></label>
+        <label>Scheduled for<input type="datetime-local" id="f-scheduled-for" /></label>
+        <label>Content type
+          <select id="f-content-type">
+            <option value="promo">promo</option>
+            <option value="tip">tip</option>
+            <option value="seasonal">seasonal</option>
+            <option value="testimonial">testimonial</option>
+            <option value="evergreen">evergreen</option>
+          </select>
+        </label>
+        <label>Image<input type="file" id="f-image" accept="image/*" /></label>
+        <div id="image-preview"></div>
+        <div class="modal-actions">
+          <button type="button" id="modal-cancel" class="secondary">Cancel</button>
+          <button type="submit" id="modal-save">Save draft</button>
+        </div>
+        <p id="form-error" class="error"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Settings modal -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-content modal-wide">
+      <h2>Settings</h2>
+      <form id="settings-form">
+        <label class="checkbox-row"><input type="checkbox" id="s-publishing-enabled" /> Publishing enabled (cron will auto-publish approved posts)</label>
+        <label class="checkbox-row"><input type="checkbox" id="s-generation-enabled" /> Evergreen fallback enabled</label>
+        <label class="checkbox-row"><input type="checkbox" id="s-group-fanout-enabled" /> Queue approved posts to the group console</label>
+        <label class="checkbox-row"><input type="checkbox" id="s-ai-generation-enabled" /> AI writes the daily post (falls back to evergreen if it fails)</label>
+        <p class="muted small">Post times — and how many go out per day — live in <b>AI Hub</b>.</p>
+        <label>Auto-approve after (hours)<input type="number" id="s-auto-approve-hours" min="0" step="0.5" /></label>
+        <label>AI model
+          <select id="s-ai-model">
+            <option value="deepseek-v4-flash">deepseek-v4-flash (cheap, recommended)</option>
+            <option value="deepseek-v4-pro">deepseek-v4-pro (higher quality, ~3x cost)</option>
+          </select>
+        </label>
+        <label>Reuse each AI poster for (days)<input type="number" id="s-ai-image-reuse-days" min="1" max="30" /></label>
+        <label>Switch photo folder every (days)<input type="number" id="s-folder-rotation-days" min="1" max="90" /></label>
+        <p class="muted small">Brand voice and campaigns live in <b>AI Hub</b>.</p>
+        <div class="modal-actions">
+          <button type="button" id="settings-cancel" class="secondary">Cancel</button>
+          <button type="submit">Save settings</button>
+        </div>
+        <p id="settings-error" class="error"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js?v=11"></script>
+</body>
+</html>

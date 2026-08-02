@@ -1,0 +1,35 @@
+name = "school-shoes-fb-pipeline"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "school-shoes-db"
+database_id = "45f63d9d-c5d3-458b-bafe-d79f26cfb420"
+
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "school-shoes-images"
+
+# Workers AI — atmosphere image generation (Flux). Free tier: 10k neurons/day.
+[ai]
+binding = "AI"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+# Secrets (set with `wrangler secret put <NAME>`, never committed here):
+#   ADMIN_PASSWORD        - password to log into the dashboard
+#   SESSION_SECRET        - random string used to sign login session tokens
+#   FB_PAGE_ID            - your Facebook Page ID
+#   FB_PAGE_ACCESS_TOKEN  - System User Page Access Token (never expires)
+#   DEEPSEEK_API_KEY      - DeepSeek API key for copy generation
+#   TELEGRAM_BOT_TOKEN    - optional, alert delivery
+#   TELEGRAM_CHAT_ID      - optional, which chat receives alerts
+#   HEALTHCHECK_URL       - optional, dead-man's switch ping URL

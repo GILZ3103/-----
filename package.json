@@ -1,0 +1,18 @@
+{
+  "name": "school-shoes-fb-pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init:local": "wrangler d1 execute school-shoes-db --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute school-shoes-db --remote --file=./schema.sql"
+  },
+  "dependencies": {
+    "hono": "^4.6.14"
+  },
+  "devDependencies": {
+    "wrangler": "^4.114.0"
+  }
+}
