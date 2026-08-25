@@ -38,6 +38,8 @@ The three optional ones are **no-ops when unset** — local dev and tests behave
 | `src/imagegen.js` | Workers AI atmosphere images → R2, product-photo LRU rotation |
 | `src/alerts.js` | Telegram alerts + Healthchecks heartbeat; best-effort, no-ops when unconfigured |
 | `migrations/` | Additive `.sql` migrations applied on top of a live DB (`schema.sql` is the fresh-install version) |
+| `src/whatsapp.js` | WhatsApp Cloud API wrapper — send, `X-Hub-Signature-256` verification, webhook parsing |
+| `src/enquiry.js` | The WhatsApp confidence gate — intent classification, fact lookup, answer-vs-escalate |
 | `src/util.js` | Shared time/DB helpers (MYT conversion, settings loader, run_log writer) |
 | `src/auth.js` | Session token issue/verify, cookie parsing |
 | `public/` | Dashboard SPA — `index.html`, `app.js`, `style.css` |
@@ -140,6 +142,41 @@ So the pipeline automates everything *around* the post, and a human does the pas
 
 The console is the **Dashboard**, not the Groups page — Groups is a pure registry (add/edit/remove, cooldowns, rules). Every queued group post shows as a row in the Dashboard's merged action list, alongside posts awaiting review; clicking one opens a popup with copy text → open group → paste → mark done. A row whose MYT queue day has passed without being marked posted moves into a separate "uncompleted postings" section (`group_posts.overdue`, computed in `/api/group-queue` and `/api/dashboard` by comparing `date(created_at, '+8 hours')` against today) — same row, never duplicated, until it's posted or explicitly skipped.
 
+## WhatsApp customer agent
+
+Answers inbound customer enquiries automatically, and escalates anything it cannot place into a CRM-style queue worked from the Dashboard.
+
+**Transport is the official Meta Cloud API** (`src/whatsapp.js`). Unofficial clients — Baileys, `whatsapp-web.js`, and the tools built on them — were rejected twice over: they need a **persistent socket**, which a request-scoped Worker cannot hold at all, and they are a ToS violation with documented account bans. This pipeline already depends on a Facebook Page and a System User token it cannot afford to lose. Same reasoning that keeps group posting manual.
+
+**The invariant that defines this subsystem:**
+
+> The model classifies intent. It never writes the answer.
+
+Replies are `wa_facts` rows an operator typed, sent **verbatim**. Two independent conditions must both hold before a character is sent — the classified intent is known, **and** an active `wa_facts` row exists for it with non-empty text. Everything else escalates.
+
+This is not caution for its own sake. A misclassifying model sends the wrong *known* fact: recoverable, logged in `wa_messages`, and the customer just clarifies. A model allowed to compose eventually invents an MOQ or a price — a written commercial commitment to a wholesale buyer. Only the first failure mode is survivable, so the second is made structurally impossible rather than merely discouraged.
+
+| Table | Role |
+|---|---|
+| `wa_facts` | The answer corpus. Operator-editable in the WhatsApp tab, so pricing never lives in the repo — same reasoning as `brand_voice_prompt` |
+| `wa_contacts` | One row per phone number |
+| `wa_messages` | Full transcript. `wa_message_id` is UNIQUE — the idempotency guard |
+| `wa_enquiries` | The escalation queue — `pending` → `answered` / `dismissed`, shaped on `group_posts` |
+
+**Three invariants**, mirroring the pipeline's existing three:
+
+1. The agent never states a fact absent from `wa_facts`.
+2. A message is answered at most once, keyed on `wa_message_id` — **Meta retries webhook deliveries**, so this plays the guard role `posts.fb_post_id` plays for the publisher.
+3. Escalation works even when auto-reply is off — mirroring how the auto-approve sweep runs while publishing is paused.
+
+**The webhook** (`POST /api/whatsapp/webhook`) is the only unauthenticated route in the app. It is listed in `PUBLIC_PATHS` (`src/index.js`) — an exact-match Set rather than a `/api/public/*` prefix, because a wildcard silently exposes whatever a later edit mounts beneath it. It verifies `X-Hub-Signature-256` over the **raw body before any parse**: re-serialising a parsed object changes key order and whitespace, and the HMAC would never match again. Work is handed to `ctx.waitUntil` so the handler responds well inside Meta's ~20s window.
+
+**Classification** runs on `deepseek-v4-flash` — it emits one label, not prose. The intent list lives in the **system** prompt (changes only when an operator edits the corpus) and the customer's message in the **user** message (changes every call), so the context cache survives. Off-list answers are downgraded to `unknown`, which escalates.
+
+**Both kill switches default to `false`.** `whatsapp_enabled` ignores inbound entirely (returns 200 so Meta stops retrying); `whatsapp_auto_reply_enabled` records and escalates without replying.
+
+⚠️ **Meta ends the free 24-hour service window on 1 Oct 2026** — customer-initiated replies become billable per-message. The agent's running cost changes on that date.
+
 ## Alerting architecture
 
 Three layers, because each catches what the others structurally cannot:
@@ -177,6 +214,8 @@ Display is in **Asia/Kuala_Lumpur (MYT, fixed UTC+8, no DST)** — see `mytDateO
 | `auto_approve_hours` | grace window before `pending_review` → `approved` |
 | `alert_email` | reserved — email delivery not implemented; Telegram (`src/alerts.js`) is the push channel instead |
 | `current_season` | reserved for future template/generation logic |
+| `whatsapp_enabled` | master kill switch for the WhatsApp agent — off ignores inbound entirely |
+| `whatsapp_auto_reply_enabled` | off records and escalates every message without replying |
 | `session_epoch` | **not user-facing** — internal auth revocation counter, excluded from the settings API |
 | `last_token_check` | **not user-facing** — MYT date of the last Facebook token check, so it runs once daily instead of every tick |
 

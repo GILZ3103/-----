@@ -18,6 +18,7 @@ here. If you lose it: `npx wrangler secret put ADMIN_PASSWORD` sets a new one.)
 | **Photos** | Photo *folders*. One folder is "active" at a time and supplies every post's real photos for a stretch before rotating to the next. |
 | **Groups** | Pure registry — the groups you post into, their rules and cooldowns. Add / edit / remove. No queue here anymore. |
 | **AI Hub** | Brand voice, campaigns, posts-per-day, and the generated-poster gallery. |
+| **WhatsApp** | The answers the agent is allowed to give customers. Anything you haven't written comes to you instead. |
 | **Activity** | Every automated run. Look here first when something didn't happen. |
 
 ---
@@ -90,6 +91,46 @@ A folder with no `brand_voice` of its own silently falls back to the shared AI H
 - **Posts per day** — a comma list of times, e.g. `08:00,19:00`. The *count* of times is the number of posts per day.
 - **Campaigns** — an occasion + date range that biases copy while it's running (e.g. 开学季), with its own posts-per-day if you want more volume during it.
 - **Posters** — every generated image, which folder it's for, and which engine made it.
+
+## WhatsApp answers
+
+Customers message your WhatsApp. The agent answers the questions **you have already
+written answers for**, and sends you everything else.
+
+**It can only ever say what you typed.** It doesn't write prices or make up an MOQ —
+it reads the message, works out which question it is, and sends your answer word for
+word. If it isn't sure, or you haven't written that answer yet, it stays quiet and the
+message lands on your **Dashboard** instead.
+
+In the **WhatsApp** tab each question has a box:
+
+- **Leave it blank** → that question always comes to you. This is the safe default, and
+  every question starts this way.
+- **Write an answer and tick Active** → the agent handles it from then on. The row turns
+  green when it's live.
+
+Start with the two or three you answer most often. You don't have to fill them all in.
+
+### When a message comes to you
+
+It shows up as a **whatsapp** row on the Dashboard, with what they said and why the agent
+didn't answer. Click it:
+
+**Reply in WhatsApp ↗** opens the chat on your own phone or WhatsApp Web — your reply comes
+from you, in the same thread they can scroll back through. Then **Mark answered**.
+
+If the popup says *"looks like it's about pricing"*, that's the agent telling you exactly
+which box to fill in so it handles that one next time.
+
+### Two switches
+
+| Switch | Effect |
+|---|---|
+| **WhatsApp enabled** | Off = the agent ignores messages completely |
+| **Auto-reply enabled** | Off = every message is logged and sent to you, none answered automatically |
+
+Both start **off**. Turn auto-reply on once you're happy with the answers you've written —
+watching it queue everything for a few days first is a reasonable way to start.
 
 ## Facebook Page
 

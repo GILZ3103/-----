@@ -53,6 +53,7 @@ const VIEWS = {
   posts: { el: "#posts-view", load: () => loadPosts() },
   photos: { el: "#photos-view", load: () => loadFolders() },
   groups: { el: "#groups-view", load: () => loadGroupsView() },
+  whatsapp: { el: "#whatsapp-view", load: () => loadWhatsApp() },
   aihub: { el: "#aihub-view", load: () => loadAiHub() },
   activity: { el: "#activity-view", load: () => loadActivity() },
 };
@@ -95,10 +96,11 @@ $$(".tile").forEach((tile) => {
 
 async function loadDashboard() {
   try {
-    const [d, pendingPosts, groupQueue] = await Promise.all([
+    const [d, pendingPosts, groupQueue, enquiries] = await Promise.all([
       api("/api/dashboard"),
       api("/api/posts?status=pending_review"),
       api("/api/group-queue"),
+      api("/api/whatsapp/enquiries"),
     ]);
 
     $("#t-pending").textContent = d.pending_review;
@@ -113,6 +115,7 @@ async function loadDashboard() {
     // The nav pill covers everything outstanding, today's items plus backlog,
     // since both need the same kind of attention from the operator.
     updateGroupsCount(groupQueue.length);
+    updateWaCount(enquiries.length);
 
     $("#d-folder").textContent = d.active_folder?.name || "None in rotation";
     $("#d-folder-sub").textContent = !d.active_folder
@@ -129,7 +132,7 @@ async function loadDashboard() {
       : "Posts use your default voice";
 
     renderSetup(d.setup);
-    renderActionLists(pendingPosts, groupQueue);
+    renderActionLists(pendingPosts, groupQueue, enquiries);
   } catch (err) {
     showToast(err.message, true);
   }
@@ -140,30 +143,56 @@ async function loadDashboard() {
 // their day split into a second "uncompleted" bucket rather than blending
 // into today's list — same row, never duplicated, just kept visible until
 // it's actually dealt with.
-function renderActionLists(pendingPosts, groupQueue) {
+function renderActionLists(pendingPosts, groupQueue, enquiries = []) {
   const todayGroups = groupQueue.filter((g) => !g.overdue);
   const overdueGroups = groupQueue.filter((g) => g.overdue);
+  // A waiting customer outranks a post review, so enquiries lead the list.
+  const todayEnquiries = enquiries.filter((e) => !e.overdue);
+  const overdueEnquiries = enquiries.filter((e) => e.overdue);
 
   const today = [
+    ...todayEnquiries.map((e) => ({ type: "enquiry", data: e })),
     ...pendingPosts.map((p) => ({ type: "post", data: p })),
     ...todayGroups.map((g) => ({ type: "group", data: g })),
   ];
 
   renderActionList("#action-list", today, "Nothing needs you right now.", "ar-today");
 
+  const overdue = [
+    ...overdueEnquiries.map((e) => ({ type: "enquiry", data: e })),
+    ...overdueGroups.map((g) => ({ type: "group", data: g })),
+  ];
   const overdueSection = $("#overdue-section");
-  overdueSection.classList.toggle("hidden", overdueGroups.length === 0);
-  if (overdueGroups.length > 0) {
-    renderActionList(
-      "#overdue-list",
-      overdueGroups.map((g) => ({ type: "group", data: g })),
-      "",
-      "ar-overdue"
-    );
+  overdueSection.classList.toggle("hidden", overdue.length === 0);
+  if (overdue.length > 0) {
+    renderActionList("#overdue-list", overdue, "", "ar-overdue");
   }
 }
 
+// Why the agent didn't answer, in the operator's words rather than the code's.
+const WA_REASONS = {
+  unknown_intent: "couldn't tell what they're asking",
+  no_active_fact: "no answer written for this yet",
+  auto_reply_off: "auto-reply is off",
+  unsupported_type: "sent a photo or voice note",
+  classify_failed: "the classifier failed",
+  send_failed: "the reply failed to send",
+};
+
 function actionRowHtml(item, domId) {
+  if (item.type === "enquiry") {
+    const e = item.data;
+    const days = e.overdue
+      ? Math.max(1, Math.floor((Date.now() - new Date(e.created_at).getTime()) / 86400000))
+      : 0;
+    const why = WA_REASONS[e.escalation_reason] || e.escalation_reason;
+    return `
+      <button class="action-row${e.overdue ? " action-row-overdue" : ""}" id="${domId}">
+        <span class="status-pill status-whatsapp">whatsapp</span>
+        <span class="action-row-title">${escapeHtml(e.display_name || e.wa_id)}</span>
+        <span class="action-row-sub muted">${escapeHtml((e.raw_message || "").slice(0, 70))} · ${escapeHtml(why)}${e.overdue ? ` · waiting ${days}d` : ""}</span>
+      </button>`;
+  }
   if (item.type === "post") {
     const p = item.data;
     return `
@@ -1158,6 +1187,128 @@ $("#gen-poster-btn").addEventListener("click", async () => {
   }
 });
 
+// ---------------- WhatsApp ----------------
+//
+// Two surfaces: the fact corpus (what the agent is allowed to say) and the
+// escalation queue, which shows up as rows on the Dashboard like group pastes.
+
+function updateWaCount(n) {
+  const pill = $("#wa-count");
+  pill.textContent = n;
+  pill.classList.toggle("hidden", n === 0);
+}
+
+async function loadWhatsApp() {
+  try {
+    const [facts, settings] = await Promise.all([api("/api/whatsapp/facts"), api("/api/settings")]);
+
+    const on = settings.whatsapp_enabled === "true";
+    const auto = settings.whatsapp_auto_reply_enabled === "true";
+    const badge = $("#wa-engine");
+    badge.textContent = !on ? "Agent off" : auto ? "Answering automatically" : "Queueing only";
+    badge.className = "badge" + (on && auto ? " ok" : "");
+
+    const ready = facts.filter((f) => f.is_active && (f.answer_text || "").trim()).length;
+    $("#wa-facts").innerHTML =
+      `<p class="muted"><b>${ready}</b> of ${facts.length} questions can be answered automatically.` +
+      ` The rest come to you.</p>` +
+      facts
+        .map(
+          (f) => `
+      <div class="wa-fact${f.is_active && (f.answer_text || "").trim() ? " wa-fact-live" : ""}">
+        <div class="wa-fact-head">
+          <label class="wa-fact-toggle">
+            <input type="checkbox" id="wf-on-${f.id}" ${f.is_active ? "checked" : ""} />
+            <b>${escapeHtml(f.label)}</b>
+          </label>
+          <span class="muted">${f.times_used ? `used ${f.times_used}×` : "never used"}</span>
+        </div>
+        <textarea id="wf-text-${f.id}" rows="3" placeholder="Leave blank to send these questions to you instead.">${escapeHtml(f.answer_text || "")}</textarea>
+        <div class="wa-fact-actions">
+          <button class="secondary" id="wf-save-${f.id}">Save</button>
+        </div>
+      </div>`
+        )
+        .join("");
+
+    facts.forEach((f) => {
+      $(`#wf-save-${f.id}`).addEventListener("click", async () => {
+        const btn = $(`#wf-save-${f.id}`);
+        btn.disabled = true;
+        btn.textContent = "Saving…";
+        try {
+          await api(`/api/whatsapp/facts/${f.id}`, {
+            method: "PUT",
+            body: JSON.stringify({
+              answer_text: $(`#wf-text-${f.id}`).value,
+              is_active: $(`#wf-on-${f.id}`).checked,
+            }),
+          });
+          showToast("Saved. This is sent exactly as written.");
+          loadWhatsApp();
+        } catch (err) {
+          showToast(err.message, true);
+          btn.disabled = false;
+          btn.textContent = "Save";
+        }
+      });
+    });
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+// The escalation popup. There is no "send from here" button on purpose — the
+// reply goes out from the operator's own WhatsApp, so the conversation stays
+// in one thread the customer can scroll.
+function renderEnquiryAction(e) {
+  $("#am-badge").textContent = "WhatsApp";
+  $("#am-badge").className = "status-pill status-whatsapp";
+  $("#am-title").textContent = e.display_name || e.wa_id;
+
+  const why = WA_REASONS[e.escalation_reason] || e.escalation_reason;
+  const guess = e.attempted_intent
+    ? `<p class="muted">Looks like it's about <b>${escapeHtml(e.attempted_intent)}</b> — writing that answer in the WhatsApp tab means the agent handles it next time.</p>`
+    : "";
+
+  $("#am-body").innerHTML = `
+    <div class="group-notes"><b>They said:</b><br />${escapeHtml(e.raw_message || "")}</div>
+    <p class="muted">Not answered automatically — ${escapeHtml(why)}.</p>
+    ${guess}
+    <p class="muted">${escapeHtml(e.wa_id)} · ${e.message_count} message${e.message_count === 1 ? "" : "s"} from them</p>`;
+
+  $("#am-actions").innerHTML = `
+    <button type="button" class="secondary" id="am-cancel">Close</button>
+    <button type="button" class="secondary danger" id="am-e-dismiss">Dismiss</button>
+    <a class="btn-link" id="am-e-open" href="https://wa.me/${encodeURIComponent(e.wa_id)}" target="_blank" rel="noopener noreferrer">Reply in WhatsApp ↗</a>
+    <button type="button" id="am-e-done">Mark answered</button>`;
+
+  $("#am-cancel").addEventListener("click", closeActionModal);
+
+  $("#am-e-done").addEventListener("click", async () => {
+    try {
+      await api(`/api/whatsapp/enquiries/${e.id}/answered`, { method: "POST" });
+      showToast("Marked answered.");
+      closeActionModal();
+      loadDashboard();
+    } catch (err) {
+      $("#am-error").textContent = err.message;
+    }
+  });
+
+  $("#am-e-dismiss").addEventListener("click", async () => {
+    if (!confirm("Dismiss without replying? They won't be contacted.")) return;
+    try {
+      await api(`/api/whatsapp/enquiries/${e.id}/dismissed`, { method: "POST", body: JSON.stringify({ reason: "dismissed from dashboard" }) });
+      showToast("Dismissed.");
+      closeActionModal();
+      loadDashboard();
+    } catch (err) {
+      $("#am-error").textContent = err.message;
+    }
+  });
+}
+
 // ---------------- Groups (registry only — the queue lives on Dashboard) ----------------
 //
 // Nothing here posts to Facebook — Meta removed the Groups API in 2024.
@@ -1191,6 +1342,7 @@ function openActionModal(item) {
   currentActionItem = item;
   $("#am-error").textContent = "";
   if (item.type === "post") renderPostAction(item.data);
+  else if (item.type === "enquiry") renderEnquiryAction(item.data);
   else renderGroupAction(item.data);
   $("#action-modal").classList.remove("hidden");
 }

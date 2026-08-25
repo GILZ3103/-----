@@ -27,6 +27,7 @@
         <button class="nav-btn" data-view="posts">Posts <span id="posts-count" class="count-pill hidden">0</span></button>
         <button class="nav-btn" data-view="photos">Photos</button>
         <button class="nav-btn" data-view="groups">Groups <span id="groups-count" class="count-pill hidden">0</span></button>
+        <button class="nav-btn" data-view="whatsapp">WhatsApp <span id="wa-count" class="count-pill hidden">0</span></button>
         <button class="nav-btn" data-view="aihub">AI Hub</button>
         <button class="nav-btn" data-view="activity">Activity</button>
       </nav>
@@ -216,6 +217,26 @@
         </p>
         <div id="poster-grid" class="photo-grid"></div>
       </div>
+    </div>
+
+    <!-- ---------- WhatsApp ---------- -->
+    <div id="whatsapp-view" class="view hidden">
+      <div class="panel-head">
+        <h2>WhatsApp answers</h2>
+        <span id="wa-engine" class="badge">–</span>
+      </div>
+      <p class="muted">
+        The agent can <b>only</b> say what you write here. It reads an incoming message, decides
+        which topic it is about, and sends the matching answer <b>exactly as typed</b> — it never
+        writes a price or a number itself. Anything it can't place lands on the
+        <b>Dashboard</b> for you instead.
+      </p>
+      <p class="muted">
+        A row with an empty answer, or with <b>Active</b> unticked, is never sent — those questions
+        go to you. Fill in the ones you're sure about and leave the rest off.
+      </p>
+
+      <div id="wa-facts" class="wa-facts"></div>
     </div>
 
     <div id="groups-view" class="view hidden">
