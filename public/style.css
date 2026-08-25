@@ -299,3 +299,40 @@ button.attention { border-color: var(--accent); color: var(--accent); }
 .bulk-list li:last-child { border-bottom: none; }
 .bulk-list span { font-size: 11px; word-break: break-all; }
 .bulk-list li.dupe { opacity: 0.5; }
+
+/* ---------- Dashboard action list ---------- */
+#action-list-section, #overdue-section { margin-top: 28px; }
+#action-list-section h2, .overdue-heading { font-size: 15px; margin-bottom: 10px; }
+.overdue-heading { color: #b26a00; }
+.action-list { display: flex; flex-direction: column; gap: 8px; }
+.action-row {
+  display: flex; align-items: center; gap: 12px;
+  width: 100%; text-align: left; background: var(--card); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px 14px; cursor: pointer; color: inherit;
+}
+.action-row:hover { border-color: var(--accent); }
+.action-row-overdue { border-left: 3px solid #b26a00; }
+.action-row-title { font-weight: 600; flex-shrink: 0; max-width: 40%; }
+.action-row-sub { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-group { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.status-overdue { background: color-mix(in srgb, #b26a00 18%, transparent); color: #b26a00; }
+
+/* ---------- Action modal ---------- */
+#action-modal .modal-content { max-width: 560px; }
+#am-body label { display: block; margin-bottom: 10px; font-size: 13px; }
+#am-body input, #am-body textarea {
+  width: 100%; font-family: inherit; font-size: 13px; padding: 8px; margin-top: 4px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit;
+}
+#am-text { width: 100%; font-family: inherit; font-size: 13px; line-height: 1.5; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: inherit; resize: vertical; margin-top: 10px; }
+
+.am-images { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+.am-image-item { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.am-image-item img { width: 110px; height: 110px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
+.am-image-item button { font-size: 11px; padding: 4px 8px; }
+
+.folder-voice-nudge { color: #b26a00; font-size: 11px; font-weight: 600; margin-top: 6px; }
+#pr-insert-voice:disabled { opacity: 0.5; cursor: not-allowed; }
+
+#tab-rules textarea { width: 100%; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.55; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: inherit; resize: vertical; }
+#h-image-seed { width: 130px; }

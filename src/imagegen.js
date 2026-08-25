@@ -25,15 +25,24 @@ export class ImageGenError extends Error {
   }
 }
 
-async function generateWithWorkersAi(env, prompt) {
+async function generateWithWorkersAi(env, prompt, settings = {}) {
   if (!env.AI) throw new ImageGenError("Workers AI binding `AI` is not configured");
 
   // steps 8 is the model's maximum; the default of 4 was its lowest-quality
-  // setting. A seed makes a given prompt reproducible.
+  // setting.
+  //
+  // Seed: a fixed value makes the same prompt reproduce the same image, which
+  // is the lever for "every generation looks completely different". Blank keeps
+  // the previous random behaviour, so variety stays the default.
+  const configured = String(settings.image_seed ?? "").trim();
+  const seed = configured !== "" && Number.isFinite(Number(configured))
+    ? Number(configured)
+    : Math.floor(Math.random() * 4294967295);
+
   const result = await env.AI.run(FALLBACK_MODEL, {
     prompt,
     steps: 8,
-    seed: Math.floor(Math.random() * 4294967295),
+    seed,
   });
 
   const b64 = result?.image;
@@ -69,7 +78,7 @@ export async function generateFromPrompt(env, prompt, settings = {}) {
     }
     fallbackReason = String(err?.message || err);
     provider = "workers-ai";
-    out = await generateWithWorkersAi(env, text);
+    out = await generateWithWorkersAi(env, text, settings);
   }
 
   const ext = out.contentType.includes("png") ? "png" : "jpg";

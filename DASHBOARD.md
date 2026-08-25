@@ -13,10 +13,10 @@ here. If you lose it: `npx wrangler secret put ADMIN_PASSWORD` sets a new one.)
 
 | Screen | What it's for |
 |---|---|
-| **Dashboard** | Landing page. Counts of what needs you, right now. |
-| **Posts** | Every post, filterable by status. Approve / reject / edit / publish now. |
+| **Dashboard** | Landing page — **and where you actually work.** One merged list of everything needing a decision: posts awaiting review AND group posts awaiting a paste. Click any row to act on it. |
+| **Posts** | Full history, every status, filters. For browsing/searching — the Dashboard list is where you handle what's outstanding. |
 | **Photos** | Photo *folders*. One folder is "active" at a time and supplies every post's real photos for a stretch before rotating to the next. |
-| **Groups** | The manual group-posting console — **this is the piece that trips people up, see below.** |
+| **Groups** | Pure registry — the groups you post into, their rules and cooldowns. Add / edit / remove. No queue here anymore. |
 | **AI Hub** | Brand voice, campaigns, posts-per-day, and the generated-poster gallery. |
 | **Activity** | Every automated run. Look here first when something didn't happen. |
 
@@ -31,22 +31,23 @@ here. If you lose it: `npx wrangler secret put ADMIN_PASSWORD` sets a new one.)
 
 Facebook removed the Groups API in April 2024 specifically to stop automated group posting. There is no button that posts to a group for you — anywhere, in any tool. So the pipeline automates everything up to the paste, and you do the paste.
 
-**After you approve a post:**
+**Both things — reviewing posts and pasting into groups — show up as rows on the Dashboard, in one list.** Click a row:
+- A **post** row opens a popup to edit / **Approve** / **Reject**.
+- A **group** row opens a popup with the text, **Copy text** → **Open group ↗** → paste it in → post it → **Mark posted**.
 
-1. Go to **Groups** in the top nav.
-2. At the top is the **queue** — one card per (post, group) pair waiting on you.
-3. Per card: **Copy text** → **Open group ↗** → paste it in → post it → **Mark posted**.
-4. **Mark posted is the important click** — it's what starts that group's cooldown. Skip it and the same post keeps reappearing in the queue.
+**Mark posted is the important click** — it's what starts that group's cooldown. Skip it and the same post keeps reappearing.
 
-The **Groups** nav pill and the **Group posts to paste** tile on the Dashboard both show a live count — if either shows a number, there's pasting to do.
+### Uncompleted postings
+
+A group post you didn't get to on its day doesn't vanish and doesn't duplicate — it drops into a separate **⚠ Uncompleted postings** section on the Dashboard, staying there (flagged with how many days overdue) until you paste it or explicitly **Skip** it.
 
 ---
 
 ## Daily routine
 
-1. Open the dashboard. The **Dashboard** view shows what needs you: posts awaiting review, approved posts about to publish, group posts to paste, anything failed, and any image prompt due for review.
-2. **Posts** → approve or reject anything in review (or leave it — it auto-approves after the grace window, default 2h).
-3. **Groups** → work through the queue: copy, paste, mark posted.
+1. Open the dashboard. Scan **Needs your attention** — every post to review and every group paste, in one list. Click through them.
+2. Check **⚠ Uncompleted postings** if it's showing — that's backlog that missed its day.
+3. Leave anything you don't act on — posts auto-approve after the grace window (default 2h); group items just wait for you.
 4. That's it. The Page posts itself on schedule; you're only needed for review and the group paste.
 
 ## Photo folders (Photos)
@@ -58,7 +59,30 @@ The **Groups** nav pill and the **Group posts to paste** tile on the Dashboard b
 
 ## Image prompts (Photos → a folder, or AI Hub → Posters)
 
-**No AI image is ever generated without you approving the prompt first.** When the current image ages out (7 days), the folder is flagged "prompt needs review" — posts keep the *old* image until you review the new prompt. Click the folder's **Image prompt** button: edit freely, or **Redraft from brand voice** for a starting point, then **Generate image**. What's in the box is sent exactly as written — nothing added or stripped.
+**No AI image is ever generated without you approving the prompt first.** When the current image ages out (7 days), the folder is flagged "prompt needs review" — posts keep the *old* image until you review the new prompt. Click the folder's **Image prompt** button, then:
+
+- **Redraft from brand voice** — asks DeepSeek for a scene description grounded in that folder's voice. A starting point you still edit.
+- **Insert brand voice** — puts your *actual* voice text into the box, so it's guaranteed present rather than paraphrased. Trim it down to the scene you want.
+- **Generate image** — sends the box contents **exactly as written**. Nothing added or stripped.
+
+### Which image model is actually running
+
+| | |
+|---|---|
+| **Configured** | `gemini-3-pro-image-preview` (Nano Banana Pro), 2K |
+| **Actually used if `GEMINI_API_KEY` is unset** | `@cf/black-forest-labs/flux-1-schnell` — the free Workers AI fallback |
+
+The fallback exists so a post never loses its image, but it's a low-step budget model and its output looks it. The prompt popup shows which engine will run before you click Generate. To switch to Nano Banana Pro:
+
+```bash
+npx wrangler secret put GEMINI_API_KEY
+```
+
+Get a key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). Cost is roughly **$0.58/month** at ~4 images a month.
+
+### Each folder should have its own voice
+
+A folder with no `brand_voice` of its own silently falls back to the shared AI Hub default — which reads generic, because it's written for everything at once. Enrolled folders missing their own voice are now flagged in the folder grid. Set one per folder so each batch sounds like itself.
 
 ## AI Hub
 

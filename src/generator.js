@@ -94,7 +94,9 @@ export async function markImageDue(env, folder, settings, nowIso) {
   if (!(folder.art_direction || "").trim()) {
     try {
       const voice = (folder.brand_voice || "").trim() || settings.brand_voice_prompt || "";
-      const prompt = await draftArtDirection(env, { brandVoice: voice, folder });
+      // Same rulebook as the dashboard's Redraft button — the auto-drafted
+      // prompt must obey the operator's art direction too, not a different set.
+      const prompt = await draftArtDirection(env, { brandVoice: voice, folder, rulebook: settings.image_rulebook });
       await db.prepare("UPDATE photo_folders SET art_direction = ? WHERE id = ?").bind(prompt, folderId).run();
       drafted = true;
     } catch (err) {
@@ -336,6 +338,17 @@ export async function generateFromTemplates(env, settings, now, { force = false,
   const aiImage = await currentAiImage(env, folder?.id ?? null);
   if (aiImage) {
     await db.prepare("UPDATE ai_images SET times_used = times_used + 1 WHERE id = ?").bind(aiImage.id).run();
+  } else if (folder) {
+    // Previously silent: if every image for this folder had been removed (or
+    // none was ever approved), posts went out with only the 2 product photos
+    // and nothing said why. This is the one place that would otherwise stay
+    // quiet — surface it in Activity every time it happens, not just once.
+    await logRun(db, {
+      run_type: "generate",
+      status: "noop",
+      step: "ai_image",
+      message: `No active AI image for folder "${folder.name}" — this post will publish with only the ${photos.length} product photo(s). Approve a prompt in Photos to fix future posts.`,
+    });
   }
 
   const autoApproveAt = new Date(now.getTime() + autoApproveHours * 60 * 60 * 1000).toISOString();

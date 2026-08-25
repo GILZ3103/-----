@@ -333,6 +333,36 @@ INSERT INTO settings (key, value) VALUES
     ('image_provider',         'gemini'),
     ('image_model',            'gemini-3-pro-image-preview'),
     ('image_resolution',       '2k'),
+    -- Creative rules governing how image prompts are DRAFTED. Editable in
+    -- AI Hub so the look of every poster can change without a deploy. Never
+    -- appended to the final prompt: what is in the prompt box is what is sent.
+    ('image_rulebook',        'POSTER GOAL
+Every image is a social poster whose job is to make ordinary black and white Malaysian
+school shoes look worth buying — sturdy, honest, good value.
+
+STYLE
+- Warm hand-drawn painterly illustration. Never photorealistic.
+- Malaysian everyday setting: shophouse shoe shop, school corridor, padang, kantin.
+- Soft ambers, muted greens, weathered browns, warm afternoon light.
+- Humble and human. Never glossy retail or aspirational lifestyle.
+
+SUBJECT
+- The school shoes are the hero: prominent, well lit, clearly the focus of the frame.
+- A student may appear, but the shoes stay dominant.
+- Generic black or white school shoes only. Never a recognisable model, logo or brand mark.
+
+COMPOSITION — IMPORTANT
+- Always leave a clear, uncluttered area in the upper third or along one side, large
+  enough for a price and a short line of text to be added afterwards.
+- Keep the background simple and low-detail wherever that space falls.
+
+NEVER
+- No text, letters, numbers, prices, signage lettering or typography anywhere.
+- No logos or brand marks.
+- No photorealism, no photoreal faces.'),
+    -- Blank = random seed each run (variety). A fixed integer makes the same
+    -- prompt reproduce the same image.
+    ('image_seed',            ''),
     ('brand_voice_prompt',     ''),
     ('timezone',               'Asia/Kuala_Lumpur'),
     ('auto_approve_hours',     '2'),        -- generated 2h before posting

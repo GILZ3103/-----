@@ -6,7 +6,7 @@
   <title>School Shoes — FB Content Pipeline</title>
   <!-- ?v= is bumped on every deploy. Without it the browser can keep a cached
        app.js and run it against newer HTML, so new buttons silently do nothing. -->
-  <link rel="stylesheet" href="/style.css?v=11" />
+  <link rel="stylesheet" href="/style.css?v=16" />
 </head>
 <body>
   <div id="login-screen" class="screen">
@@ -55,9 +55,9 @@
           <span class="tile-n" id="t-approved">–</span>
           <span class="tile-label">Approved, waiting to publish</span>
         </button>
-        <button class="tile" data-goto="groups">
+        <button class="tile" data-goto="scroll">
           <span class="tile-n" id="t-groups">–</span>
-          <span class="tile-label">Group posts to paste</span>
+          <span class="tile-label">Group posts to paste today</span>
         </button>
         <button class="tile tile-warn" data-goto="posts" data-status="failed">
           <span class="tile-n" id="t-failed">–</span>
@@ -80,6 +80,19 @@
           <div class="strip-main" id="d-campaign">–</div>
           <div class="strip-sub muted" id="d-campaign-sub"></div>
         </div>
+      </div>
+
+      <!-- Everything needing a decision, in one place: post reviews and group
+           pastes together. Click a row to act on it without leaving Dashboard. -->
+      <div id="action-list-section">
+        <h2>Needs your attention</h2>
+        <div id="action-list" class="action-list"></div>
+      </div>
+
+      <div id="overdue-section" class="hidden">
+        <h2 class="overdue-heading">⚠ Uncompleted postings</h2>
+        <p class="muted">Group posts that missed their day. They stay here — not lost, not duplicated — until you paste them or skip them.</p>
+        <div id="overdue-list" class="action-list"></div>
       </div>
     </div>
 
@@ -142,6 +155,7 @@
     <div id="aihub-view" class="view hidden">
       <div class="tabs">
         <button class="tab-btn active" data-tab="copy">Copy &amp; campaigns</button>
+        <button class="tab-btn" data-tab="rules">Image rules</button>
         <button class="tab-btn" data-tab="posters">Posters</button>
       </div>
 
@@ -168,14 +182,37 @@
         </table>
       </div>
 
+      <div id="tab-rules" class="tab-pane hidden">
+        <h2>Image rules</h2>
+        <p class="muted">
+          The standing rules every drafted image prompt must follow — style, subject, composition.
+          Edit these to change how <b>all</b> future posters look, without touching code.
+        </p>
+        <textarea id="h-rulebook" rows="18" placeholder="Leave blank to use the built-in default rules."></textarea>
+        <div class="row-actions">
+          <label class="inline-field">Fixed seed (optional)
+            <input type="text" id="h-image-seed" placeholder="blank = varied" />
+          </label>
+          <button id="save-rules-btn">Save rules</button>
+        </div>
+        <p class="muted small">
+          <b>What these affect:</b> only what <b>Redraft from brand voice</b> produces. They are never
+          appended to the prompt you actually generate from — what's in the prompt box is still sent
+          exactly as written.
+          <br />
+          <b>Seed:</b> leave blank and every run looks different. Put a number in and the same prompt
+          reproduces the same image — use it when you've found a look you want to keep.
+        </p>
+      </div>
+
       <div id="tab-posters" class="tab-pane hidden">
         <div class="panel-head">
           <h2>Generated posters</h2>
           <button id="gen-poster-btn" class="secondary">Generate one now</button>
         </div>
         <p class="muted">
-          Atmosphere images only — never shoes or products, so nothing fake reaches a customer.
-          One is made per folder and reused for <b id="reuse-days">3</b> days.
+          One poster is made per folder and reused for <b id="reuse-days">7</b> days.
+          What each one looks like is governed by <b>Image rules</b> and the folder's own prompt.
         </p>
         <div id="poster-grid" class="photo-grid"></div>
       </div>
@@ -183,18 +220,17 @@
 
     <div id="groups-view" class="view hidden">
       <div class="panel-head">
-        <h2>Group posting queue</h2>
-        <button id="bulk-group-btn" class="secondary">Import many</button>
-        <button id="new-group-btn" class="secondary">+ Add group</button>
+        <h2>Groups</h2>
+        <div class="head-actions">
+          <button id="bulk-group-btn" class="secondary">Import many</button>
+          <button id="new-group-btn" class="secondary">+ Add group</button>
+        </div>
       </div>
       <p class="muted">
-        Facebook removed the Groups API in 2024, so posting into groups has to be done by hand.
-        Copy the text, open the group, paste, post — then mark it done so the cooldown starts.
+        The groups you post into. What's waiting to be pasted lives on the <b>Dashboard</b> now —
+        this page is just the registry: add a group, set its posting rules and cooldown, or remove it.
       </p>
 
-      <div id="group-queue" class="group-queue"></div>
-
-      <h2 class="registry-heading">Groups</h2>
       <table id="groups-table" class="activity-table">
         <thead><tr><th>Name</th><th>Members</th><th>Cooldown</th><th>Last posted</th><th>Times</th><th></th></tr></thead>
         <tbody></tbody>
@@ -250,10 +286,16 @@
 
       <div class="modal-actions">
         <button type="button" id="prompt-cancel" class="secondary">Close</button>
+        <button type="button" id="pr-insert-voice" class="secondary">Insert brand voice</button>
         <button type="button" id="pr-redraft" class="secondary">Redraft from brand voice</button>
         <button type="button" id="pr-save" class="secondary">Save only</button>
         <button type="button" id="pr-generate">Generate image</button>
       </div>
+      <p class="muted small">
+        <b>Redraft</b> asks DeepSeek for a scene description based on the voice — a starting point you still edit.
+        <b>Insert brand voice</b> puts your actual voice text straight into the box, so it's guaranteed to be part of
+        what's sent — not a paraphrase of it.
+      </p>
       <p id="prompt-error" class="error"></p>
     </div>
   </div>
@@ -300,6 +342,19 @@
         </div>
         <p id="photo-error" class="error"></p>
       </form>
+    </div>
+  </div>
+
+  <!-- Action popup — the single place a Dashboard row expands into. Body and
+       buttons are filled in by JS depending on whether the row is a post
+       awaiting review or a group post awaiting paste. -->
+  <div id="action-modal" class="modal hidden">
+    <div class="modal-content">
+      <span id="am-badge" class="status-pill"></span>
+      <h2 id="am-title">Item</h2>
+      <div id="am-body"></div>
+      <div class="modal-actions" id="am-actions"></div>
+      <p id="am-error" class="error"></p>
     </div>
   </div>
 
@@ -410,6 +465,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=11"></script>
+  <script src="/app.js?v=16"></script>
 </body>
 </html>

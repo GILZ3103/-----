@@ -457,12 +457,16 @@ app.get("/api/dashboard", async (c) => {
                                        AND scheduled_for <= ?)                                     AS due_now,
          (SELECT COUNT(*) FROM posts WHERE status = 'failed')                                      AS failed,
          (SELECT COUNT(*) FROM group_posts gp JOIN fb_groups g ON g.id = gp.group_id
-                                    WHERE gp.status = 'queued' AND g.is_active = 1)                AS groups_queued,
+                                    WHERE gp.status = 'queued' AND g.is_active = 1
+                                      AND date(gp.created_at, '+8 hours') = ?)                     AS group_queue_today,
+         (SELECT COUNT(*) FROM group_posts gp JOIN fb_groups g ON g.id = gp.group_id
+                                    WHERE gp.status = 'queued' AND g.is_active = 1
+                                      AND date(gp.created_at, '+8 hours') < ?)                      AS group_queue_overdue,
          (SELECT COUNT(*) FROM product_photos WHERE is_active = 1)                                 AS photos,
          (SELECT COUNT(*) FROM photo_folders WHERE is_enrolled = 1)                                AS folders_enrolled,
          (SELECT COUNT(*) FROM photo_folders WHERE image_due_since IS NOT NULL)                    AS prompts_due`
     )
-    .bind(nowIso)
+    .bind(nowIso, todayMyt, todayMyt)
     .first();
 
   // Show the folder that IS active, or — before the first tick has run — the
@@ -674,6 +678,13 @@ app.get("/api/folders/:id/prompt", async (c) => {
     .bind(folder.id)
     .first();
 
+  // Whichever voice generation would actually use right now — the folder's
+  // own if it has one, else the AI Hub default. Exposed so "Insert brand
+  // voice" can put the real, effective text in the box, and so the UI can
+  // tell the operator which one they're currently relying on.
+  const ownVoice = (folder.brand_voice || "").trim();
+  const defaultVoice = (settings.brand_voice_prompt || "").trim();
+
   return c.json({
     folder,
     current_image: current || null,
@@ -681,6 +692,8 @@ app.get("/api/folders/:id/prompt", async (c) => {
       ? `${settings.image_model || "gemini-3-pro-image-preview"} @ ${(settings.image_resolution || "2k").toUpperCase()}`
       : "Workers AI flux-1-schnell (GEMINI_API_KEY not set)",
     reuse_days: Number(settings.ai_image_reuse_days || "7"),
+    effective_voice: ownVoice || defaultVoice,
+    voice_source: ownVoice ? "folder" : defaultVoice ? "default" : "none",
   });
 });
 
@@ -708,7 +721,7 @@ app.post("/api/folders/:id/prompt/redraft", async (c) => {
   const settings = await loadSettings(c.env.DB);
   const voice = (folder.brand_voice || "").trim() || settings.brand_voice_prompt || "";
   try {
-    const prompt = await draftArtDirection(c.env, { brandVoice: voice, folder });
+    const prompt = await draftArtDirection(c.env, { brandVoice: voice, folder, rulebook: settings.image_rulebook });
     return c.json({ art_direction: prompt });
   } catch (err) {
     return c.json({ error: String(err?.message || err) }, 502);
@@ -1110,20 +1123,46 @@ app.delete("/api/groups/:id", async (c) => {
   return c.json({ ok: true, deactivated: true });
 });
 
-// The console's data source: everything needed to post, in one payload.
+// Everything needed to post, in one payload. `overdue` marks a row whose
+// queue day (MYT) has already passed without being marked posted — the
+// Dashboard buckets those into a separate "uncompleted" section rather than
+// letting them silently blend into today's list.
 app.get("/api/group-queue", async (c) => {
+  const todayMyt = mytDateOf(new Date());
   const { results } = await c.env.DB.prepare(
     `SELECT gp.id, gp.post_id, gp.group_id, gp.status, gp.created_at,
             g.name AS group_name, g.group_url, g.member_count, g.posting_notes,
             g.last_posted_at, g.cooldown_days,
-            p.headline, p.subtext, p.caption, p.hashtags, p.image_url, p.content_type
+            p.headline, p.subtext, p.caption, p.hashtags, p.image_url, p.content_type,
+            (date(gp.created_at, '+8 hours') < ?) AS overdue
        FROM group_posts gp
        JOIN fb_groups g ON g.id = gp.group_id
        JOIN posts p     ON p.id = gp.post_id
       WHERE gp.status = 'queued' AND g.is_active = 1
-      ORDER BY g.member_count DESC, gp.created_at`
-  ).all();
-  return c.json(results);
+      ORDER BY overdue DESC, g.member_count DESC, gp.created_at`
+  )
+    .bind(todayMyt)
+    .all();
+  if (results.length === 0) return c.json(results);
+
+  // Group posts previously carried no images at all — the query only ever
+  // selected the legacy single image_url, never post_media. Every post
+  // generated since the multi-image rework has 0-3 rows there instead, so
+  // the group popup showed text with nothing to paste alongside it.
+  const postIds = [...new Set(results.map((r) => r.post_id))];
+  const { results: media } = await c.env.DB.prepare(
+    `SELECT post_id, r2_key, kind, position FROM post_media
+      WHERE post_id IN (${postIds.map(() => "?").join(",")})
+      ORDER BY post_id, position`
+  )
+    .bind(...postIds)
+    .all();
+  const byPost = new Map();
+  for (const m of media) {
+    if (!byPost.has(m.post_id)) byPost.set(m.post_id, []);
+    byPost.get(m.post_id).push(m);
+  }
+  return c.json(results.map((r) => ({ ...r, media: byPost.get(r.post_id) || [] })));
 });
 
 // Marking done is what advances the cooldown clock, so the queue stops
@@ -1176,6 +1215,8 @@ const SETTINGS_WHITELIST = [
   "image_provider",
   "image_model",
   "image_resolution",
+  "image_rulebook",
+  "image_seed",
   "auto_approve_hours",
   "alert_email",
   "current_season",

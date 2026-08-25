@@ -38,8 +38,7 @@ function showApp(loggedIn) {
   if (loggedIn) {
     loadFacebookStatus();
     loadPauseBanner();
-    loadGroupQueue();
-    showView("dashboard");
+    showView("dashboard"); // loadDashboard() fetches the group queue itself
   }
 }
 
@@ -74,9 +73,15 @@ $$(".nav-btn").forEach((btn) => {
   btn.addEventListener("click", () => showView(btn.dataset.view));
 });
 
-// Dashboard tiles jump straight to the thing they count.
+// Dashboard tiles jump straight to the thing they count. "scroll" is special —
+// the group queue lives on this same page now, so there's nowhere to
+// navigate to; it just brings the list into view.
 $$(".tile").forEach((tile) => {
   tile.addEventListener("click", () => {
+    if (tile.dataset.goto === "scroll") {
+      $("#action-list-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
     const status = tile.dataset.status;
     if (status !== undefined) {
       currentStatusFilter = status;
@@ -90,17 +95,24 @@ $$(".tile").forEach((tile) => {
 
 async function loadDashboard() {
   try {
-    const d = await api("/api/dashboard");
+    const [d, pendingPosts, groupQueue] = await Promise.all([
+      api("/api/dashboard"),
+      api("/api/posts?status=pending_review"),
+      api("/api/group-queue"),
+    ]);
+
     $("#t-pending").textContent = d.pending_review;
     $("#t-approved").textContent = d.approved_waiting;
-    $("#t-groups").textContent = d.groups_queued;
+    $("#t-groups").textContent = d.group_queue_today;
     $("#t-failed").textContent = d.failed;
     $("#t-prompts").textContent = d.prompts_due ?? 0;
     $(".tile-review").classList.toggle("dim", !d.prompts_due);
     $(".tile-warn").classList.toggle("dim", d.failed === 0);
 
     updatePostsCount(d.pending_review);
-    updateGroupsCount(d.groups_queued);
+    // The nav pill covers everything outstanding, today's items plus backlog,
+    // since both need the same kind of attention from the operator.
+    updateGroupsCount(groupQueue.length);
 
     $("#d-folder").textContent = d.active_folder?.name || "None in rotation";
     $("#d-folder-sub").textContent = !d.active_folder
@@ -117,9 +129,73 @@ async function loadDashboard() {
       : "Posts use your default voice";
 
     renderSetup(d.setup);
+    renderActionLists(pendingPosts, groupQueue);
   } catch (err) {
     showToast(err.message, true);
   }
+}
+
+// One merged list of everything that needs a human decision: posts awaiting
+// approve/reject, and group posts awaiting a paste. Group items that missed
+// their day split into a second "uncompleted" bucket rather than blending
+// into today's list — same row, never duplicated, just kept visible until
+// it's actually dealt with.
+function renderActionLists(pendingPosts, groupQueue) {
+  const todayGroups = groupQueue.filter((g) => !g.overdue);
+  const overdueGroups = groupQueue.filter((g) => g.overdue);
+
+  const today = [
+    ...pendingPosts.map((p) => ({ type: "post", data: p })),
+    ...todayGroups.map((g) => ({ type: "group", data: g })),
+  ];
+
+  renderActionList("#action-list", today, "Nothing needs you right now.", "ar-today");
+
+  const overdueSection = $("#overdue-section");
+  overdueSection.classList.toggle("hidden", overdueGroups.length === 0);
+  if (overdueGroups.length > 0) {
+    renderActionList(
+      "#overdue-list",
+      overdueGroups.map((g) => ({ type: "group", data: g })),
+      "",
+      "ar-overdue"
+    );
+  }
+}
+
+function actionRowHtml(item, domId) {
+  if (item.type === "post") {
+    const p = item.data;
+    return `
+      <button class="action-row" id="${domId}">
+        <span class="status-pill status-pending_review">review</span>
+        <span class="action-row-title">${escapeHtml(p.headline || "(no headline)")}</span>
+        <span class="action-row-sub muted">${escapeHtml((p.caption || p.subtext || "").slice(0, 90))}</span>
+      </button>`;
+  }
+  const g = item.data;
+  const days = g.overdue ? Math.max(1, Math.floor((Date.now() - new Date(g.created_at).getTime()) / 86400000)) : 0;
+  return `
+    <button class="action-row${g.overdue ? " action-row-overdue" : ""}" id="${domId}">
+      <span class="status-pill status-group">group</span>
+      <span class="action-row-title">${escapeHtml(g.group_name)}</span>
+      <span class="action-row-sub muted">${escapeHtml((g.headline || g.caption || "").slice(0, 70))}${g.overdue ? ` · overdue ${days}d` : ""}</span>
+    </button>`;
+}
+
+// idPrefix keeps ids unique across the two lists on this page (today +
+// overdue) — reusing "ar-0" in both would mean the second list's rows never
+// find themselves via a plain document.querySelector.
+function renderActionList(selector, items, emptyText, idPrefix) {
+  const el = $(selector);
+  if (items.length === 0) {
+    el.innerHTML = emptyText ? `<div class="empty-state">${escapeHtml(emptyText)}</div>` : "";
+    return;
+  }
+  el.innerHTML = items.map((item, i) => actionRowHtml(item, `${idPrefix}-${i}`)).join("");
+  items.forEach((item, i) => {
+    $(`#${idPrefix}-${i}`)?.addEventListener("click", () => openActionModal(item));
+  });
 }
 
 // Only shown while something is genuinely missing — this is the setup flow.
@@ -210,7 +286,13 @@ function renderPosts(posts) {
     $(`#reject-${p.id}`)?.addEventListener("click", () => rejectPost(p.id));
     $(`#reopen-${p.id}`)?.addEventListener("click", () => reopenPost(p.id));
   });
-  $$("[data-goto-groups]").forEach((btn) => btn.addEventListener("click", () => showView("groups")));
+  // Group pastes live on the Dashboard now, not a separate Groups queue.
+  $$("[data-goto-groups]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      showView("dashboard");
+      setTimeout(() => $("#action-list-section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    })
+  );
 }
 
 function postCardHtml(p) {
@@ -301,10 +383,9 @@ async function approvePost(id) {
   try {
     await api(`/api/posts/${id}/approve`, { method: "POST" });
     // Approving only changes status — the Page publish AND the group queueing
-    // both happen on the next cron tick (every 5 min), not instantly. Saying
-    // so here is the fix for "I approved it, now what?" — the group step is a
-    // separate console (Groups), not a button on this card.
-    showToast("Approved — publishes within 5 min, and queues to your groups too. Check Groups to paste it in.");
+    // both happen on the next cron tick (every 5 min), not instantly. The
+    // group paste itself then shows up on the Dashboard, not a separate page.
+    showToast("Approved — publishes within 5 min, and queues to your groups too. It'll appear on the Dashboard.");
     loadPosts();
   } catch (err) {
     showToast(err.message, true);
@@ -521,7 +602,9 @@ async function loadFolders() {
           <span class="muted">${f.photo_count ? `${f.photo_count} photo${f.photo_count === 1 ? "" : "s"} — open` : "Empty — click to add photos"}</span>
         </button>
         ${f.photo_count > 0 && f.photo_count < 6 ? `<div class="folder-warn">Only ${f.photo_count} — posts will repeat</div>` : ""}
-        <div class="folder-voice muted">${f.brand_voice ? 'own voice' : 'default voice'}</div>
+        <div class="folder-voice${f.is_enrolled && !f.brand_voice ? " folder-voice-nudge" : " muted"}">
+          ${f.brand_voice ? "own voice" : f.is_enrolled ? "⚠ using the generic default — give this folder its own voice" : "default voice"}
+        </div>
         ${f.prompt_due ? '<div class="folder-review">Image prompt needs review</div>' : ""}
         <div class="folder-actions">
           <button class="secondary${f.prompt_due ? " attention" : ""}" id="fo-prompt-${f.id}">Image prompt</button>
@@ -760,6 +843,7 @@ async function deletePhoto(id) {
 // the model unchanged, so this popup is the last and only gate.
 
 let promptFolderId = null;
+let promptEffectiveVoice = "";
 
 async function openPromptModal(folderId) {
   promptFolderId = folderId;
@@ -774,6 +858,13 @@ async function openPromptModal(folderId) {
     $("#pr-text").value = d.folder.art_direction || "";
     $("#prompt-engine").textContent = `${d.engine} · reused for ${d.reuse_days} days`;
 
+    promptEffectiveVoice = d.effective_voice || "";
+    // "Insert brand voice" only works if there's something to insert — grey it
+    // out rather than let it silently do nothing.
+    $("#pr-insert-voice").disabled = !promptEffectiveVoice;
+    $("#pr-insert-voice").textContent =
+      d.voice_source === "folder" ? "Insert this folder's voice" : d.voice_source === "default" ? "Insert default voice" : "No brand voice set";
+
     if (d.current_image) {
       $("#pr-current-img").src = `/api/images/${encodeURIComponent(d.current_image.r2_key)}`;
       $("#pr-current-meta").textContent = `${d.current_image.provider || "unknown engine"} · ${new Date(d.current_image.created_at).toLocaleDateString()}`;
@@ -785,6 +876,18 @@ async function openPromptModal(folderId) {
 }
 
 $("#prompt-cancel").addEventListener("click", () => $("#prompt-modal").classList.add("hidden"));
+
+// Puts the ACTUAL brand voice text into the visible, editable box — a
+// stronger guarantee than "Redraft" that the voice genuinely reaches the
+// image model, since nothing here is a paraphrase. Still fully editable and
+// still sent verbatim, same as everything else in this box.
+$("#pr-insert-voice").addEventListener("click", () => {
+  if (!promptEffectiveVoice) return;
+  const existing = $("#pr-text").value.trim();
+  const block = `BRAND VOICE (ground the scene in this):\n${promptEffectiveVoice}`;
+  $("#pr-text").value = existing ? `${block}\n\n---\n\n${existing}` : block;
+  showToast("Brand voice inserted — trim it down to the scene you actually want, then generate.");
+});
 
 $("#pr-redraft").addEventListener("click", async () => {
   const btn = $("#pr-redraft");
@@ -859,6 +962,7 @@ $$(".tab-btn").forEach((btn) => {
     const tab = btn.dataset.tab;
     $$(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
     $("#tab-copy").classList.toggle("hidden", tab !== "copy");
+    $("#tab-rules").classList.toggle("hidden", tab !== "rules");
     $("#tab-posters").classList.toggle("hidden", tab !== "posters");
     if (tab === "posters") loadPosters();
   });
@@ -869,7 +973,9 @@ async function loadAiHub() {
     const [settings, campaigns] = await Promise.all([api("/api/settings"), api("/api/campaigns")]);
     $("#h-brand-voice").value = settings.brand_voice_prompt || "";
     $("#h-post-times").value = settings.post_times_local || settings.post_time_local || "08:00";
-    $("#reuse-days").textContent = settings.ai_image_reuse_days || "3";
+    $("#h-rulebook").value = settings.image_rulebook || "";
+    $("#h-image-seed").value = settings.image_seed || "";
+    $("#reuse-days").textContent = settings.ai_image_reuse_days || "7";
     renderCampaigns(campaigns);
   } catch (err) {
     showToast(err.message, true);
@@ -888,6 +994,32 @@ $("#save-voice-btn").addEventListener("click", async () => {
       }),
     });
     showToast("Saved. The next post uses this.");
+  } catch (err) {
+    showToast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#save-rules-btn").addEventListener("click", async () => {
+  const btn = $("#save-rules-btn");
+  const seed = $("#h-image-seed").value.trim();
+  // A non-numeric seed would be silently ignored by the generator — catch it
+  // here rather than let someone think it took effect.
+  if (seed !== "" && !Number.isFinite(Number(seed))) {
+    showToast("Seed must be a number, or blank for varied images.", true);
+    return;
+  }
+  btn.disabled = true;
+  try {
+    await api("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify({
+        image_rulebook: $("#h-rulebook").value,
+        image_seed: seed,
+      }),
+    });
+    showToast("Image rules saved. They apply the next time you redraft a prompt.");
   } catch (err) {
     showToast(err.message, true);
   } finally {
@@ -1026,13 +1158,14 @@ $("#gen-poster-btn").addEventListener("click", async () => {
   }
 });
 
-// ---------------- Groups ----------------
+// ---------------- Groups (registry only — the queue lives on Dashboard) ----------------
 //
 // Nothing here posts to Facebook — Meta removed the Groups API in 2024.
-// This is a work-queue for a human: copy, open, paste, mark done.
+// Pasting into a group is still a human action; it's driven from the action
+// modal below, not from this page.
 
 async function loadGroupsView() {
-  await Promise.all([loadGroupQueue(), loadGroupRegistry()]);
+  await loadGroupRegistry();
 }
 
 function relativeDays(iso) {
@@ -1043,60 +1176,181 @@ function relativeDays(iso) {
   return `${days}d ago`;
 }
 
-async function loadGroupQueue() {
-  try {
-    const rows = await api("/api/group-queue");
-    updateGroupsCount(rows.length);
-    const container = $("#group-queue");
-    if (rows.length === 0) {
-      container.innerHTML = `<div class="empty-state">Nothing queued. Approved posts get queued here automatically.</div>`;
-      return;
-    }
-    container.innerHTML = rows.map(groupQueueCardHtml).join("");
-
-    rows.forEach((r) => {
-      $(`#gq-copy-${r.id}`)?.addEventListener("click", () => copyGroupText(r.id));
-      $(`#gq-done-${r.id}`)?.addEventListener("click", () => markGroupPosted(r.id));
-      $(`#gq-skip-${r.id}`)?.addEventListener("click", () => skipGroupPost(r.id));
-    });
-  } catch (err) {
-    showToast(err.message, true);
-  }
-}
-
 function composeGroupText(r) {
   return [r.headline, r.subtext, r.caption, r.hashtags].filter(Boolean).join("\n\n");
 }
 
-function groupQueueCardHtml(r) {
-  return `
-    <div class="group-card" data-id="${r.id}">
-      <div class="group-card-head">
-        <div>
-          <strong>${escapeHtml(r.group_name)}</strong>
-          <span class="muted">${r.member_count ? `${r.member_count.toLocaleString()} members` : ""}</span>
-        </div>
-        <span class="muted">last posted ${relativeDays(r.last_posted_at)}</span>
-      </div>
-      ${r.posting_notes ? `<div class="group-notes">⚠ ${escapeHtml(r.posting_notes)}</div>` : ""}
-      <textarea id="gq-text-${r.id}" class="group-text" rows="6">${escapeHtml(composeGroupText(r))}</textarea>
-      <div class="post-actions">
-        <button id="gq-copy-${r.id}">Copy text</button>
-        <a class="btn-link" href="${escapeHtml(r.group_url)}" target="_blank" rel="noopener noreferrer">Open group ↗</a>
-        <button id="gq-done-${r.id}">Mark posted</button>
-        <button class="secondary" id="gq-skip-${r.id}">Skip</button>
-      </div>
-    </div>`;
+// ---------------- Action modal — the popup every Dashboard row opens ----------------
+//
+// One modal, two shapes: a post awaiting approve/reject, or a group post
+// awaiting a paste. Which fields and buttons appear depends on item.type.
+
+let currentActionItem = null;
+
+function openActionModal(item) {
+  currentActionItem = item;
+  $("#am-error").textContent = "";
+  if (item.type === "post") renderPostAction(item.data);
+  else renderGroupAction(item.data);
+  $("#action-modal").classList.remove("hidden");
 }
 
-async function copyGroupText(id) {
-  const text = $(`#gq-text-${id}`).value;
+function closeActionModal() {
+  $("#action-modal").classList.add("hidden");
+  currentActionItem = null;
+}
+
+function renderActionMedia(media) {
+  if (!media || media.length === 0) return "";
+  return `<div class="post-media">${media
+    .map((m) => `<figure><img src="/api/images/${encodeURIComponent(m.r2_key)}" alt="" /><figcaption class="muted">${m.kind}</figcaption></figure>`)
+    .join("")}</div>`;
+}
+
+function renderPostAction(p) {
+  $("#am-badge").textContent = "Post review";
+  $("#am-badge").className = "status-pill status-pending_review";
+  $("#am-title").textContent = p.headline || "(no headline)";
+  $("#am-body").innerHTML = `
+    <label>Headline<input type="text" id="am-p-headline" value="${escapeHtml(p.headline || "")}" /></label>
+    <label>Subtext<textarea id="am-p-subtext" rows="2">${escapeHtml(p.subtext || "")}</textarea></label>
+    <label>Caption<textarea id="am-p-caption" rows="5">${escapeHtml(p.caption || "")}</textarea></label>
+    <label>Hashtags<input type="text" id="am-p-hashtags" value="${escapeHtml(p.hashtags || "")}" /></label>
+    ${p.auto_approve_at ? `<p class="muted small">Auto-approves at ${new Date(p.auto_approve_at).toLocaleString()} if left alone.</p>` : ""}
+    ${renderActionMedia(p.media)}
+  `;
+  $("#am-actions").innerHTML = `
+    <button type="button" class="secondary" id="am-cancel">Close</button>
+    <button type="button" class="secondary danger" id="am-reject">Reject</button>
+    <button type="button" class="secondary" id="am-save">Save</button>
+    <button type="button" id="am-approve">Approve</button>
+  `;
+  $("#am-cancel").addEventListener("click", closeActionModal);
+  $("#am-save").addEventListener("click", () => saveActionPost(p.id));
+  $("#am-approve").addEventListener("click", () => approveActionPost(p.id));
+  $("#am-reject").addEventListener("click", () => rejectActionPost(p.id));
+}
+
+async function saveActionPost(id) {
+  try {
+    await api(`/api/posts/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        headline: $("#am-p-headline").value,
+        subtext: $("#am-p-subtext").value,
+        caption: $("#am-p-caption").value,
+        hashtags: $("#am-p-hashtags").value,
+      }),
+    });
+    showToast("Saved.");
+  } catch (err) {
+    $("#am-error").textContent = err.message;
+  }
+}
+
+async function approveActionPost(id) {
+  try {
+    await api(`/api/posts/${id}/approve`, { method: "POST" });
+    showToast("Approved — publishes within 5 min, and queues to your groups too.");
+    closeActionModal();
+    loadDashboard();
+  } catch (err) {
+    $("#am-error").textContent = err.message;
+  }
+}
+
+async function rejectActionPost(id) {
+  const reason = prompt("Reason for rejecting this post (optional):") || "";
+  try {
+    await api(`/api/posts/${id}/reject`, { method: "POST", body: JSON.stringify({ reason }) });
+    showToast("Rejected.");
+    closeActionModal();
+    loadDashboard();
+  } catch (err) {
+    $("#am-error").textContent = err.message;
+  }
+}
+
+// Falls back to the legacy single image_url for older rows that predate
+// post_media, so nothing that used to have an image loses it here.
+function groupImageList(g) {
+  if (g.media && g.media.length > 0) return g.media.map((m) => m.r2_key);
+  if (g.image_url) return [g.image_url];
+  return [];
+}
+
+function renderGroupAction(g) {
+  $("#am-badge").textContent = g.overdue ? "Overdue" : "Group post";
+  $("#am-badge").className = `status-pill ${g.overdue ? "status-overdue" : "status-group"}`;
+  $("#am-title").textContent = g.group_name;
+
+  const images = groupImageList(g);
+  const imagesHtml = images.length
+    ? `<div class="am-images">
+        ${images
+          .map(
+            (key, i) => `
+          <div class="am-image-item">
+            <img src="/api/images/${encodeURIComponent(key)}" alt="" />
+            <button type="button" class="secondary" id="am-img-${i}">Copy image</button>
+          </div>`
+          )
+          .join("")}
+      </div>
+      <p class="muted small">Copy an image, then paste it (Ctrl+V) into the Facebook post box — or drag it in directly.</p>`
+    : "";
+
+  $("#am-body").innerHTML = `
+    ${g.posting_notes ? `<div class="group-notes">⚠ ${escapeHtml(g.posting_notes)}</div>` : ""}
+    <p class="muted small">${g.member_count ? `${g.member_count.toLocaleString()} members · ` : ""}last posted ${relativeDays(g.last_posted_at)}</p>
+    ${imagesHtml}
+    <textarea id="am-text" rows="8">${escapeHtml(composeGroupText(g))}</textarea>
+  `;
+  $("#am-actions").innerHTML = `
+    <button type="button" class="secondary" id="am-cancel">Close</button>
+    <button type="button" class="secondary danger" id="am-skip">Skip</button>
+    <button type="button" class="secondary" id="am-copy">Copy text</button>
+    <a class="btn-link" id="am-open" href="${escapeHtml(g.group_url)}" target="_blank" rel="noopener noreferrer">Open group ↗</a>
+    <button type="button" id="am-done">Mark posted</button>
+  `;
+  $("#am-cancel").addEventListener("click", closeActionModal);
+  $("#am-copy").addEventListener("click", copyGroupText);
+  $("#am-done").addEventListener("click", () => markGroupPosted(g.id));
+  $("#am-skip").addEventListener("click", () => skipGroupPost(g.id));
+  images.forEach((key, i) => {
+    $(`#am-img-${i}`)?.addEventListener("click", () => copyImageToClipboard(`/api/images/${encodeURIComponent(key)}`));
+  });
+}
+
+// Normalises to PNG before writing — the browsers that support the Async
+// Clipboard API for images accept it universally, where JPEG support is
+// inconsistent (notably weaker in Safari). Falls back to a plain instruction
+// when the API itself isn't available or the user denies the permission.
+async function copyImageToClipboard(url) {
+  try {
+    const res = await fetch(url);
+    const blob = await res.blob();
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+    showToast("Image copied — paste it into the group post.");
+  } catch (err) {
+    showToast('Couldn\'t copy automatically — right-click the image and choose "Copy image" instead.', true);
+  }
+}
+
+async function copyGroupText() {
+  const text = $("#am-text").value;
   try {
     await navigator.clipboard.writeText(text);
     showToast("Copied — now paste it into the group.");
   } catch {
     // Clipboard API needs HTTPS + user gesture; select the text so Ctrl+C works.
-    $(`#gq-text-${id}`).select();
+    $("#am-text").select();
     showToast("Press Ctrl+C to copy the selected text.", true);
   }
 }
@@ -1105,9 +1359,10 @@ async function markGroupPosted(id) {
   try {
     await api(`/api/group-posts/${id}/posted`, { method: "POST" });
     showToast("Marked as posted.");
-    loadGroupsView();
+    closeActionModal();
+    loadDashboard();
   } catch (err) {
-    showToast(err.message, true);
+    $("#am-error").textContent = err.message;
   }
 }
 
@@ -1116,9 +1371,10 @@ async function skipGroupPost(id) {
   try {
     await api(`/api/group-posts/${id}/skip`, { method: "POST", body: JSON.stringify({ reason }) });
     showToast("Skipped.");
-    loadGroupsView();
+    closeActionModal();
+    loadDashboard();
   } catch (err) {
-    showToast(err.message, true);
+    $("#am-error").textContent = err.message;
   }
 }
 

@@ -16,12 +16,15 @@ export class GenerationError extends Error {
 
 // The shape the generator expects back. Mirrored in the prompt below —
 // DeepSeek's JSON mode requires both the word "json" and a worked example.
+// Field PURPOSE only — deliberately no narrative structure here. Structure,
+// tone and language are the brand voice's job; hardcoding an arc meant a
+// folder whose voice called for a different one got contradictory orders.
 const OUTPUT_EXAMPLE = `{
-  "headline": "一句反常识的标题，不超过30字",
-  "subtext": "一到两句展开，点破痛点",
-  "caption": "正文，150-300字，痛点切割 + 真相 + 极简解决方案",
+  "headline": "the opening line / hook of the post",
+  "subtext": "one or two lines expanding it, or empty string if the voice doesn't want one",
+  "caption": "the full post body, written exactly as the brand voice specifies",
   "hashtags": "#校鞋 #开学季",
-  "image_prompt": "an English prompt describing MOOD ONLY — no shoes, no products, no people"
+  "image_prompt": "an English prompt for a warm ILLUSTRATED poster of a Malaysian student in a small neighbourhood shoe shop — never photorealistic, no text or lettering, no brand logos"
 }`;
 
 // The system prompt must stay BYTE-IDENTICAL across calls so DeepSeek's context
@@ -31,11 +34,16 @@ const OUTPUT_EXAMPLE = `{
 // every single post and threw that saving away. They now live in the user
 // message, after the cached prefix.
 function buildSystemPrompt(brandVoice) {
+  // The brand voice above governs everything about the writing: persona,
+  // language(s), narrative structure, length. Nothing below may override it —
+  // this only defines the JSON envelope the pipeline needs to parse.
   return `${brandVoice}
 
-你输出的是一条 Facebook 帖子，结构固定为：痛点切割 → 商业/生理真相 → 极简解决方案。
+You are writing one social post. Follow the brand voice above exactly — its
+structure, its language(s), and its length. If it asks for multiple languages,
+put every language in the caption field.
 
-以 json 格式输出，字段如下（只输出 json，不要任何其他文字）：
+Output as json with these fields, and nothing else — no markdown, no commentary:
 ${OUTPUT_EXAMPLE}`;
 }
 

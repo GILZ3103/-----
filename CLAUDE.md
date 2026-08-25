@@ -136,7 +136,7 @@ So the pipeline automates everything *around* the post, and a human does the pas
 - **Cooldown advances only on `POST /api/group-posts/:id/posted`** — that's the human confirming they actually posted. Nothing else moves `fb_groups.last_posted_at`, so an unworked queue never silently ages out.
 - Group rotation reuses the evergreen LRU + cooldown query shape (`src/generator.js`).
 
-The dashboard's Groups panel is the console: copy text → open group → paste → mark done.
+The console is the **Dashboard**, not the Groups page — Groups is a pure registry (add/edit/remove, cooldowns, rules). Every queued group post shows as a row in the Dashboard's merged action list, alongside posts awaiting review; clicking one opens a popup with copy text → open group → paste → mark done. A row whose MYT queue day has passed without being marked posted moves into a separate "uncompleted postings" section (`group_posts.overdue`, computed in `/api/group-queue` and `/api/dashboard` by comparing `date(created_at, '+8 hours')` against today) — same row, never duplicated, until it's posted or explicitly skipped.
 
 ## Alerting architecture
 
