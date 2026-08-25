@@ -33,3 +33,10 @@ crons = ["*/5 * * * *"]
 #   TELEGRAM_BOT_TOKEN    - optional, alert delivery
 #   TELEGRAM_CHAT_ID      - optional, which chat receives alerts
 #   HEALTHCHECK_URL       - optional, dead-man's switch ping URL
+#
+#   WhatsApp customer agent (src/whatsapp.js) — all four required to run it:
+#   WHATSAPP_TOKEN            - Cloud API access token for the WABA
+#   WHATSAPP_PHONE_NUMBER_ID  - the Cloud API phone number id (not the number)
+#   WHATSAPP_VERIFY_TOKEN     - any random string; must match what you enter
+#                               in Meta's webhook config screen
+#   WHATSAPP_APP_SECRET       - Meta app secret; verifies X-Hub-Signature-256

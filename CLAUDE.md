@@ -32,7 +32,7 @@ The three optional ones are **no-ops when unset** — local dev and tests behave
 |---|---|
 | `src/index.js` | Hono app — all HTTP routes, auth middleware, `scheduled()` export |
 | `src/scheduler.js` | Cron tick engine — sweeps, auto-approve, publisher, `buildPublishPayload` |
-| `src/generator.js` | Evergreen fallback (`ensureDailyPost`) + template-generation stub (`generateFromTemplates`, unimplemented) |
+| `src/generator.js` | AI post generation (`generateFromTemplates`) + evergreen fallback (`ensureDailyPost`) + folder rotation (`resolveActiveFolder`) + image-staleness flag (`checkImageDue`) |
 | `src/facebook.js` | Graph API wrapper — `publishToFacebook` (text / single photo / multi-photo), `checkFacebookStatus` |
 | `src/deepseek.js` | DeepSeek copy generation (OpenAI-compatible, JSON mode) |
 | `src/imagegen.js` | Workers AI atmosphere images → R2, product-photo LRU rotation |
@@ -98,7 +98,9 @@ A manual tick can be forced without waiting for cron: `POST /api/scheduler/tick`
 
 **Images** — 3 per post: 1 AI-generated + 2 real product photos.
 - The AI image is **atmosphere only** — never shoes, products, people, or logos. `src/imagegen.js` strips product terms from the prompt rather than trusting the instruction. An AI-invented shoe on a shop selling real shoes is fake product imagery.
-- Generated via Workers AI (`@cf/black-forest-labs/flux-1-schnell`, free tier 10k neurons/day), stored in R2, **scoped to the active folder**, and reused for `ai_image_reuse_days` (default 3).
+- Generated via Nano Banana Pro (`src/nanobanana.js`) with Workers AI `flux-1-schnell` as the automatic fallback, stored in R2, **scoped to the active folder**, and reused for `ai_image_reuse_days` (default 7).
+- **In production today `GEMINI_API_KEY` is unset**, so every image ever produced has come from the free flux fallback. The "primary" engine has never actually run.
+- How prompts are *drafted* is governed by `settings.image_rulebook`, editable in AI Hub (migration 008) — it never reaches the final prompt. `settings.image_seed` fixes the seed for reproducibility, but is currently honoured **only** on the Workers AI path.
 - Product photos come from the **active folder** only, picked least-recently-used so pairs don't repeat.
 - Ordering lives in `post_media` (`position` 0 = AI image). `posts.image_url` is the legacy single-image path, still honoured for old rows.
 
@@ -178,9 +180,9 @@ Display is in **Asia/Kuala_Lumpur (MYT, fixed UTC+8, no DST)** — see `mytDateO
 | `session_epoch` | **not user-facing** — internal auth revocation counter, excluded from the settings API |
 | `last_token_check` | **not user-facing** — MYT date of the last Facebook token check, so it runs once daily instead of every tick |
 
-## Content generation — out of scope this session
+## Content generation
 
-`src/generator.js`'s `generateFromTemplates()` is a stub. Template/copy content is supplied in a separate session against the `products` and `templates` tables (currently unused by any code). Do not add copy/brand-voice content to this repo directly — see the placeholders in `.claude/agents/content-manager.md`.
+`generateFromTemplates()` is implemented and runs daily in production. Copy content itself still does **not** belong in this repo — brand voice lives in `settings.brand_voice_prompt`, editable from AI Hub without a deploy. The `products` and `templates` tables remain unused by any code.
 
 ## Commands
 

@@ -6,6 +6,8 @@ import { generateFromTemplates, resolveActiveFolder } from "./generator.js";
 import { generateFromPrompt, saveAiImage } from "./imagegen.js";
 import { draftArtDirection } from "./artdirection.js";
 import { captionPhoto } from "./vision.js";
+import { verifyWebhookChallenge, verifySignature, parseInboundMessages } from "./whatsapp.js";
+import { handleInboundMessage } from "./enquiry.js";
 import { mytDateOf, loadSettings, logRun } from "./util.js";
 
 const app = new Hono();
@@ -51,9 +53,23 @@ app.get("/api/session", async (c) => {
   return c.json({ authenticated: ok });
 });
 
-// Everything under /api/* except login/session must be authenticated.
+// Routes that must work without a session cookie.
+//
+// Deliberately an exact-match Set rather than a prefix like /api/public/*: a
+// wildcard silently exposes anything a future edit happens to mount beneath
+// it, whereas adding a path here is a visible, reviewable decision. The
+// WhatsApp webhook is unauthenticated by necessity (Meta calls it) but is not
+// unprotected — it verifies X-Hub-Signature-256 before trusting a single byte.
+const PUBLIC_PATHS = new Set([
+  "/api/login",
+  "/api/session",
+  "/api/health",
+  "/api/whatsapp/webhook",
+]);
+
+// Everything else under /api/* must be authenticated.
 app.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/login" || c.req.path === "/api/session" || c.req.path === "/api/health") return next();
+  if (PUBLIC_PATHS.has(c.req.path)) return next();
   const token = getCookie(c.req.raw, SESSION_COOKIE);
   const epoch = await getSessionEpoch(c.env.DB);
   const ok = c.env.SESSION_SECRET ? await verifyToken(c.env.SESSION_SECRET, token, epoch) : false;
@@ -1220,6 +1236,8 @@ const SETTINGS_WHITELIST = [
   "auto_approve_hours",
   "alert_email",
   "current_season",
+  "whatsapp_enabled",
+  "whatsapp_auto_reply_enabled",
 ];
 
 app.get("/api/settings", async (c) => {
@@ -1259,6 +1277,189 @@ app.put("/api/settings", async (c) => {
 app.post("/api/scheduler/tick", async (c) => {
   await runScheduledTick(c.env);
   return c.json({ ok: true, ranAt: new Date().toISOString() });
+});
+
+// ------------------------------------------------------------------
+// WhatsApp customer agent
+//
+// The webhook is the only unauthenticated route here (see PUBLIC_PATHS). It is
+// protected by Meta's HMAC signature rather than a session cookie.
+// ------------------------------------------------------------------
+
+// Meta's one-time subscription handshake. Echoes hub.challenge as PLAIN TEXT —
+// Meta rejects a JSON-wrapped response.
+app.get("/api/whatsapp/webhook", async (c) => {
+  try {
+    const challenge = verifyWebhookChallenge(c.env, c.req.query());
+    if (challenge === null) return c.text("Forbidden", 403);
+    return c.text(challenge);
+  } catch (err) {
+    return c.text(String(err?.message || err), 500);
+  }
+});
+
+// Inbound messages.
+//
+// Meta expects a response within ~20s (best practice <5s) and retries anything
+// slower or non-2xx — which is why the work goes to waitUntil and this handler
+// returns immediately. Duplicate deliveries are absorbed by the UNIQUE
+// constraint on wa_messages.wa_message_id, not by hoping Meta doesn't retry.
+app.post("/api/whatsapp/webhook", async (c) => {
+  // The RAW bytes, before any parse. Re-serialising a parsed object changes
+  // key order and whitespace, and the HMAC would never match again.
+  const raw = await c.req.text();
+
+  let signed;
+  try {
+    signed = await verifySignature(c.env, raw, c.req.header("x-hub-signature-256"));
+  } catch (err) {
+    // Missing APP_SECRET — a configuration fault, not a bad caller.
+    await logRun(c.env.DB, {
+      run_type: "whatsapp",
+      status: "error",
+      step: "webhook",
+      message: `ALERT: ${String(err?.message || err)}`,
+    });
+    return c.json({ error: String(err?.message || err) }, 500);
+  }
+  if (!signed) return c.json({ error: "Invalid signature" }, 401);
+
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Malformed JSON" }, 400);
+  }
+
+  const messages = parseInboundMessages(payload);
+  // Delivery and read receipts arrive constantly and carry no message.
+  if (messages.length === 0) return c.json({ ok: true, handled: 0 });
+
+  const settings = await loadSettings(c.env.DB);
+  // Master kill switch. Returns 200 rather than an error so Meta stops
+  // retrying — the operator turned this off on purpose.
+  if (settings.whatsapp_enabled !== "true") {
+    await logRun(c.env.DB, {
+      run_type: "whatsapp",
+      status: "noop",
+      step: "webhook",
+      message: `whatsapp_enabled=false — ignored ${messages.length} inbound message(s)`,
+    });
+    return c.json({ ok: true, handled: 0, reason: "whatsapp_enabled=false" });
+  }
+
+  const work = (async () => {
+    for (const msg of messages) {
+      try {
+        const verdict = await handleInboundMessage(c.env, settings, msg);
+        if (verdict.status !== "duplicate") {
+          const detail = [verdict.intent, verdict.reason].filter(Boolean).join(" — ");
+          await logRun(c.env.DB, {
+            run_type: "whatsapp",
+            status: verdict.status === "answered" ? "ok" : "noop",
+            step: verdict.status,
+            message: `${msg.from}: ${verdict.status}${detail ? ` (${detail})` : ""}`,
+            api_provider: "whatsapp",
+          });
+        }
+      } catch (err) {
+        await logRun(c.env.DB, {
+          run_type: "whatsapp",
+          status: "error",
+          step: "inbound",
+          message: `ALERT: inbound handling failed for ${msg.from}: ${String(err?.message || err)}`,
+        });
+      }
+    }
+  })();
+
+  // Awaiting inline is the fallback for test harnesses with no execution context.
+  if (c.executionCtx?.waitUntil) c.executionCtx.waitUntil(work);
+  else await work;
+  return c.json({ ok: true, handled: messages.length });
+});
+
+// ---- The fact corpus: everything the agent is allowed to say ----
+
+app.get("/api/whatsapp/facts", async (c) => {
+  const { results } = await c.env.DB.prepare("SELECT * FROM wa_facts ORDER BY sort_order, id").all();
+  return c.json(results);
+});
+
+// Editing a fact is the ONLY way text ever reaches a customer, so this is the
+// single place answer wording is authored. Stored exactly as typed.
+app.put("/api/whatsapp/facts/:id", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const fields = [];
+  const binds = [];
+  if (typeof body.answer_text === "string") {
+    fields.push("answer_text = ?");
+    binds.push(body.answer_text);
+  }
+  if (typeof body.label === "string") {
+    fields.push("label = ?");
+    binds.push(body.label);
+  }
+  if ("is_active" in body) {
+    fields.push("is_active = ?");
+    binds.push(body.is_active ? 1 : 0);
+  }
+  if (fields.length === 0) return c.json({ error: "Nothing to update" }, 400);
+
+  fields.push("updated_at = datetime('now')");
+  binds.push(c.req.param("id"));
+  const res = await c.env.DB.prepare(`UPDATE wa_facts SET ${fields.join(", ")} WHERE id = ?`)
+    .bind(...binds)
+    .run();
+  if (res.meta.changes === 0) return c.json({ error: "Not found" }, 404);
+  return c.json({ ok: true });
+});
+
+// ---- The escalation queue, shaped on /api/group-queue ----
+
+app.get("/api/whatsapp/enquiries", async (c) => {
+  const todayMyt = mytDateOf(new Date());
+  const { results } = await c.env.DB.prepare(
+    `SELECT e.id, e.raw_message, e.attempted_intent, e.escalation_reason, e.status, e.created_at,
+            ct.wa_id, ct.display_name, ct.message_count,
+            (date(e.created_at, '+8 hours') < ?) AS overdue
+       FROM wa_enquiries e
+       JOIN wa_contacts ct ON ct.id = e.contact_id
+      WHERE e.status = 'pending'
+      ORDER BY overdue DESC, e.created_at`
+  )
+    .bind(todayMyt)
+    .all();
+  return c.json(results);
+});
+
+// Marked once the operator has actually replied to the customer. Nothing else
+// clears an enquiry — the same discipline as group_posts, where only a human
+// confirming the paste advances the cooldown.
+app.post("/api/whatsapp/enquiries/:id/answered", async (c) => {
+  const id = c.req.param("id");
+  const row = await c.env.DB.prepare("SELECT status FROM wa_enquiries WHERE id = ?").bind(id).first();
+  if (!row) return c.json({ error: "Not found" }, 404);
+  if (row.status !== "pending") return c.json({ error: `Already ${row.status}` }, 409);
+
+  const nowIso = new Date().toISOString();
+  await c.env.DB.prepare("UPDATE wa_enquiries SET status = 'answered', answered_at = ? WHERE id = ?")
+    .bind(nowIso, id)
+    .run();
+  return c.json({ ok: true, answered_at: nowIso });
+});
+
+app.post("/api/whatsapp/enquiries/:id/dismissed", async (c) => {
+  const id = c.req.param("id");
+  const body = await c.req.json().catch(() => ({}));
+  const row = await c.env.DB.prepare("SELECT status FROM wa_enquiries WHERE id = ?").bind(id).first();
+  if (!row) return c.json({ error: "Not found" }, 404);
+  if (row.status !== "pending") return c.json({ error: `Already ${row.status}` }, 409);
+
+  await c.env.DB.prepare("UPDATE wa_enquiries SET status = 'dismissed', dismiss_reason = ? WHERE id = ?")
+    .bind(body.reason || null, id)
+    .run();
+  return c.json({ ok: true });
 });
 
 app.notFound((c) => c.json({ error: "Not found" }, 404));
