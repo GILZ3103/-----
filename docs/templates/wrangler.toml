@@ -1,0 +1,66 @@
+# Template for the NEW repo's Worker. Copy to the repo root as wrangler.toml.
+#
+# Read docs/HANDOVER.md "Infrastructure" before changing any binding here.
+
+name = "school-shoes-v2"          # deliberately NOT the old name — both run side by side
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+# THE SAME database as the old Worker, bound by id. Both Workers read and write
+# the one live dataset — that is what makes route-by-route parity testing
+# possible. Do NOT create a second D1.
+[[d1_databases]]
+binding = "DB"
+database_name = "school-shoes-db"
+database_id = "45f63d9d-c5d3-458b-bafe-d79f26cfb420"
+
+# Same bucket, same reason.
+[[r2_buckets]]
+binding = "IMAGES"
+bucket_name = "school-shoes-images"
+
+[ai]
+binding = "AI"
+
+# ------------------------------------------------------------------
+# NO [triggers] BLOCK UNTIL CUTOVER — this is deliberate, not an omission.
+#
+# The old Worker still owns the cron. If this one also ran */5, two schedulers
+# would tick the same database: duplicated sweeps, racing publisher claims, and
+# two generators fighting over the same idempotency keys. One cron, one database.
+#
+# At cutover, in this order:
+#   1. remove [triggers] from the OLD wrangler.toml, deploy old
+#   2. uncomment the block below
+#   3. rename this Worker to school-shoes-fb-pipeline (keeps the public URL,
+#      which the owner's shortcut AND the Meta webhook both point at)
+#   4. deploy new
+#
+#   [triggers]
+#   crons = ["*/5 * * * *"]
+# ------------------------------------------------------------------
+
+# Secrets are PER-WORKER, not per-account. Set every one on this Worker even
+# though the old one already has them:
+#
+#   ADMIN_PASSWORD            dashboard login
+#   SESSION_SECRET            MUST match the old Worker's value, so one login
+#                             cookie works on both during parity testing
+#   FB_PAGE_ID                target Facebook Page
+#   FB_PAGE_ACCESS_TOKEN      System User token (never expires)
+#   DEEPSEEK_API_KEY          copy generation + WhatsApp intent classification
+#   GEMINI_API_KEY            optional — image generation (UNSET in prod today,
+#                             which is why every image came from the free fallback)
+#   TELEGRAM_BOT_TOKEN        optional — alerts
+#   TELEGRAM_CHAT_ID          optional — alert destination
+#   HEALTHCHECK_URL           optional — dead-man's switch
+#   WHATSAPP_TOKEN            Cloud API access token
+#   WHATSAPP_PHONE_NUMBER_ID  Cloud API phone number id (not the number itself)
+#   WHATSAPP_VERIFY_TOKEN     any random string; must match Meta's webhook config
+#   WHATSAPP_APP_SECRET       Meta app secret; verifies X-Hub-Signature-256

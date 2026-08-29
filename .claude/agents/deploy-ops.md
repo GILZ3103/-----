@@ -78,3 +78,19 @@ wrangler d1 execute school-shoes-db --remote --command "UPDATE settings SET valu
 ```
 
 This stops the cron publisher on its next tick (within 5 minutes) without touching any in-flight `posting` rows — those still get swept back to `approved` by the stuck-post sweep if they stall. Manual "Post now" from the dashboard still works while paused (by design — see `CLAUDE.md`). Confirm with the user before running this against `--remote`.
+
+---
+
+## Read before any deploy
+
+Follow the **`deploy-check` skill** — it carries the current pre-deploy checklist,
+the migration-before-deploy ordering rule, and the rollback command.
+
+**During the v2 rebuild there is an extra hazard:** the old and new Workers bind the
+*same* D1 database. Only one of them may carry a `[triggers]` block. Two crons on one
+database means duplicated sweeps, racing publisher claims, and two generators fighting
+over the same idempotency keys. See `docs/HANDOVER.md` → Infrastructure.
+
+**Production is currently paused on purpose** — `generation_enabled`,
+`ai_generation_enabled` and `publishing_enabled` are all `false`, with one post sitting
+`approved`. Confirm before "fixing" it; that was the owner's decision.

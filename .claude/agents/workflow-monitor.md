@@ -96,3 +96,19 @@ If `TELEGRAM_BOT_TOKEN`/`HEALTHCHECK_URL` are configured, permanent post failure
 ```
 
 Keep it scannable. If everything's clean, say so briefly — don't pad the report.
+
+---
+
+## Scope — and the sibling agents
+
+This agent covers the **Facebook posting pipeline only**. Two others cover the rest;
+a full health check means running all three:
+
+| Agent | Covers |
+|---|---|
+| `workflow-monitor` (this one) | Posts, publishing, scheduling, evergreen pool, run_log |
+| `whatsapp-ops` | Escalation queue, fact coverage, classification failures |
+| `image-ops` | Which engine actually ran, folder staleness, prompt backlog |
+
+Before recommending a fix that touches image prompts, group posting, or WhatsApp
+replies, read `docs/DOCTRINE.md` — several things that look broken are deliberate.
