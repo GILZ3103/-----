@@ -41,6 +41,7 @@ Two things arrived that weren't in the original brief: a **Facebook Groups** pos
 | [docs/DOCTRINE.md](docs/DOCTRINE.md) | The rules that must survive the rebuild — read before changing anything |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How it works today, and the porting map |
 | [docs/REBUILD-PLAN.md](docs/REBUILD-PLAN.md) | Target structure and the order to port in |
+| [docs/BRAND-STRATEGY.md](docs/BRAND-STRATEGY.md) | The brand positioning and copy templates the brand voice came from |
 | [CLAUDE.md](CLAUDE.md) | Full original architecture notes and reasoning |
 | [DASHBOARD.md](DASHBOARD.md) | The shop owner's manual |
 | [FACEBOOK_SETUP.md](FACEBOOK_SETUP.md) | Facebook token setup and rotation |
@@ -79,4 +80,4 @@ wrangler tail                                                 # live production 
 
 ## Not part of this Worker
 
-[`files/`](files/) is a complete, self-contained brief for a marketing website, to be handed to an external developer. Rename to `website/`. Explicitly fenced off from this codebase.
+[`website/`](website/) is a complete, self-contained brief for a marketing website (Astro → Cloudflare Pages), to be handed to an external developer. Explicitly fenced off from this codebase — its own README forbids touching this Worker, its D1, or the Facebook pipeline.

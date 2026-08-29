@@ -38,9 +38,10 @@ A move to Supabase + local storage was considered and rejected: it would have ad
 1. **`docs/DOCTRINE.md`** — the rules that must survive the rebuild. Read before changing anything.
 2. **`docs/ARCHITECTURE.md`** — how the current system actually works, subsystem by subsystem.
 3. **`docs/REBUILD-PLAN.md`** — the target structure and the order to port in.
-4. **`CLAUDE.md`** (root) — the full original architecture notes, including reasoning not repeated in the above.
-5. **`DASHBOARD.md`** (root) — the shop owner's manual. Becomes `docs/OPERATIONS.md` in the new repo.
-6. **`FACEBOOK_SETUP.md`** (root) — token setup and rotation.
+4. **`docs/BRAND-STRATEGY.md`** — the brand positioning and copy templates behind `settings.brand_voice_prompt`. Not architecture, but it explains why the posts read as they do.
+5. **`CLAUDE.md`** (root) — the full original architecture notes, including reasoning not repeated in the above.
+6. **`DASHBOARD.md`** (root) — the shop owner's manual. Becomes `docs/OPERATIONS.md` in the new repo.
+7. **`FACEBOOK_SETUP.md`** (root) — token setup and rotation.
 
 `docs/templates/` holds ready-to-copy scaffolding for the new repo. `.claude/agents/` and `.claude/skills/` are written to be copied across as-is.
 
@@ -116,4 +117,4 @@ The `wa_facts` table has 13 rows, all blank and inactive. Until an operator writ
 - `TELEGRAM_BOT_TOKEN` and `HEALTHCHECK_URL` unset — 2 of 3 alerting layers dead
 - `migrations/009_whatsapp.sql` is applied to **local D1 only**, never remote
 - Image generation is parked. See the "known-wrong things" list in `DOCTRINE.md` — the cause is an unset key, not the model choice
-- `files/` is a complete, self-contained brief for a marketing website, to be handed to an external developer. Rename to `website/`. Explicitly fenced off from this Worker.
+- `website/` is a complete, self-contained brief for a marketing website, to be handed to an external developer. Explicitly fenced off from this Worker.

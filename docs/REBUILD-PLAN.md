@@ -104,5 +104,5 @@ If that last one still fails, the rebuild did not work, and the answer is more d
 - **Automated comment spam** — declined. See `HANDOVER.md`.
 - **Page-comment auto-reply** — the legitimate version, deferred until WhatsApp is live.
 - **Image generation work** — parked. The cause of poor quality is an unset `GEMINI_API_KEY`, not the model. Test that before building any new provider integration.
-- **The marketing website** — `files/` is a self-contained brief for an external developer. Rename to `website/`. Not part of this Worker.
+- **The marketing website** — `website/` is a self-contained brief for an external developer. Not part of this Worker.
 - **Moving off Cloudflare** — considered and rejected. It solves none of the measured problems and adds a stack to learn.
